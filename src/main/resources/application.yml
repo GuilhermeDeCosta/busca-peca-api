@@ -1,6 +1,6 @@
 # Configuracao comum aos perfis dev e prod
 server:
-  port: 8080
+  port: ${PORT:8080}
   servlet:
     context-path: /api            # todas as rotas ficam em /api/... (Documentacao do Back-end v2)
 

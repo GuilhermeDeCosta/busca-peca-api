@@ -6,11 +6,17 @@ spring:
     password: ${DB_SENHA}
   jpa:
     show-sql: false
+  flyway:
+    # db/prod tem o catalogo inicial (veiculos e tags); o db/dev nunca roda aqui
+    locations: classpath:db/migration,classpath:db/prod
   mail:
     host: ${EMAIL_HOST}
+    port: ${EMAIL_PORTA:587}
     username: ${EMAIL_USUARIO}
     password: ${EMAIL_SENHA}
     properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
       mail.smtp.connectiontimeout: 10000
       mail.smtp.timeout: 10000
       mail.smtp.writetimeout: 10000
@@ -18,5 +24,6 @@ spring:
 app:
   front-origem: ${FRONT_ORIGEM}
   cookie-secure: true
-  cookie-dominio: ${COOKIE_DOMINIO}
-  upload-diretorio: ${UPLOAD_DIRETORIO}
+  # Vazio: o cookie fica preso ao endereco do front (rewrite /api da Vercel)
+  cookie-dominio: ${COOKIE_DOMINIO:}
+  upload-diretorio: ${UPLOAD_DIRETORIO:/tmp/uploads}
