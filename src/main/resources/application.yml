@@ -23,7 +23,8 @@ spring:
   servlet:
     multipart:
       max-file-size: 5MB
-      max-request-size: 20MB
+      # 5 fotos de 5 MB no mesmo envio (BP1-142), com folga para os cabecalhos
+      max-request-size: 26MB
   jackson:
     time-zone: America/Sao_Paulo
 

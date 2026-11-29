@@ -38,6 +38,8 @@ public final class RotasPublicas {
             ROTA.matcher(HttpMethod.GET, "/lojas/{id:\\d+}"),
             // Detalhe da peca: publico para anuncios ativos; o dono tambem ve rascunho e pausado
             ROTA.matcher(HttpMethod.GET, "/pecas/{id:\\d+}"),
+            // Imagens enviadas (fotos das pecas, BP1-142): a busca e o detalhe sao publicos
+            ROTA.matcher(HttpMethod.GET, "/uploads/**"),
             ROTA.matcher(HttpMethod.GET, "/actuator/health"),
             ROTA.matcher(HttpMethod.GET, "/actuator/health/**"),
             ROTA.matcher("/swagger-ui.html"),
