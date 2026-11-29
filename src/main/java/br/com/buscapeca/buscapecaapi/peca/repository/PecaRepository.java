@@ -20,6 +20,16 @@ public interface PecaRepository extends JpaRepository<Peca, Long>, JpaSpecificat
     Optional<Peca> findByIdAndStatusNot(Long id, StatusPeca status);
 
     /**
+     * Anuncio mais novo com o codigo, para o autopreenchimento usar os dados de uma peca
+     * que outra loja ja cadastrou (BP1-9, 63). Os codigos ja estao gravados normalizados.
+     */
+    Optional<Peca> findFirstByCodigoOemAndStatusOrderByIdDesc(String codigoOem, StatusPeca status);
+
+    Optional<Peca> findFirstByCodigoEanAndStatusOrderByIdDesc(String codigoEan, StatusPeca status);
+
+    Optional<Peca> findFirstByCodigoSkuAndStatusOrderByIdDesc(String codigoSku, StatusPeca status);
+
+    /**
      * Bloqueia as linhas das pecas ate o fim da transacao (SELECT ... FOR UPDATE), para
      * duas compras nao levarem a ultima unidade (Documentacao do Back-end, secao 3).
      * Sempre na ordem do id, para duas compras ao mesmo tempo nao travarem uma a outra.
