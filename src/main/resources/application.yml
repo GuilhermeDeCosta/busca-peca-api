@@ -50,3 +50,9 @@ app:
   admin:
     email: ${ADMIN_EMAIL:admin@buscapeca.com.br}
     senha: ${ADMIN_SENHA:}
+  # Pagamento online (ADR-016). Sem MP_ACCESS_TOKEN, a API usa o gateway simulado.
+  pagamento:
+    mercado-pago:
+      access-token: ${MP_ACCESS_TOKEN:}
+      segredo-webhook: ${MP_SEGREDO_WEBHOOK:}
+      email-pagador-teste: ${MP_EMAIL_PAGADOR_TESTE:}

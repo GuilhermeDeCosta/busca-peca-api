@@ -40,6 +40,8 @@ public final class RotasPublicas {
             ROTA.matcher(HttpMethod.GET, "/pecas/{id:\\d+}"),
             // Imagens enviadas (fotos das pecas, BP1-142): a busca e o detalhe sao publicos
             ROTA.matcher(HttpMethod.GET, "/uploads/**"),
+            // Webhook do Mercado Pago (ADR-016): confere a assinatura e le a order no Mercado Pago
+            ROTA.matcher(HttpMethod.POST, "/pagamentos/webhook/**"),
             ROTA.matcher(HttpMethod.GET, "/actuator/health"),
             ROTA.matcher(HttpMethod.GET, "/actuator/health/**"),
             ROTA.matcher("/swagger-ui.html"),
@@ -48,11 +50,14 @@ public final class RotasPublicas {
             ROTA.matcher("/error"));
 
     /**
-     * Rotas sem verificacao de CSRF. Hoje so o cadastro: o cadastro.js do front
-     * nao envia o token, e criar conta nao abre sessao nem altera dados de ninguem.
+     * Rotas sem verificacao de CSRF. O cadastro: o cadastro.js do front nao envia o
+     * token, e criar conta nao abre sessao nem altera dados de ninguem. E o Webhook de
+     * pagamento, que vem do Mercado Pago e e conferido pela assinatura x-signature.
      */
     public static final RequestMatcher SEM_CSRF = new OrRequestMatcher(
-            ROTA.matcher(HttpMethod.POST, "/usuarios"));
+            ROTA.matcher(HttpMethod.POST, "/usuarios"),
+            // Quem chama e o Mercado Pago, sem cookie nem token CSRF (ADR-016)
+            ROTA.matcher(HttpMethod.POST, "/pagamentos/webhook/**"));
 
     /**
      * Rotas publicas que leem a sessao quando ela existe: a resposta muda para quem
