@@ -15,7 +15,7 @@
       "pesoKg": 5.2,
       "dimensoes": "18 × 15 × 14 cm",
       "aplicacoes": [
-        { "marca": "Chevrolet", "modelo": "Corsa", "anoInicial": 2002, "anoFinal": 2012, "versao": "1.0 / 1.4 • confirmar OEM" }
+        { "marca": "Chevrolet", "modelo": "Corsa", "anoInicial": 2002, "anoFinal": 2012, "versao": "1.0 / 1.4" }
       ]
     },
     {
