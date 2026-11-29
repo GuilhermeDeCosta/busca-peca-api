@@ -314,6 +314,22 @@ class CompraServiceTest {
                 .as("o preco e o do momento da compra, nao o de agora").isEqualByComparingTo("100.00");
     }
 
+    @Test
+    @DisplayName("Carrinho com peca da propria loja nao vira pedido (409 PECA_DA_PROPRIA_LOJA)")
+    void finalizarComPecaDaPropriaLoja() {
+        Map<Long, Integer> carrinho = carrinho(10L, 1);
+        when(carrinhoService.itensParaCompra(ID_USUARIO)).thenReturn(carrinho);
+        when(pecaCompraService.travarParaCompra(anyCollection()))
+                .thenReturn(Map.of(10L, peca(10L, LOJA_A, "100.00", 5, true)));
+        when(lojaService.idDaLoja(ID_USUARIO)).thenReturn(Optional.of(LOJA_A));
+
+        assertThatThrownBy(() -> service.finalizar(ID_USUARIO, pedido(null, escolha(LOJA_A, RETIRADA, ""))))
+                .isInstanceOf(ConflitoException.class)
+                .extracting("codigo").isEqualTo("PECA_DA_PROPRIA_LOJA");
+        verify(pecaCompraService, never()).baixarEstoque(any());
+        verify(compraRepository, never()).save(any());
+    }
+
     // ----- Apoio -----
 
     /** Carrinho, pecas travadas e lojas: A com balcao e entrega, B so com entrega. */

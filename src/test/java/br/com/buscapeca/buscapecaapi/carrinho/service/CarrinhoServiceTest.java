@@ -254,6 +254,20 @@ class CarrinhoServiceTest {
         verifyNoInteractions(carrinhoRepository, itemRepository);
     }
 
+    @Test
+    @DisplayName("Peca da propria loja nao entra no carrinho (409 PECA_DA_PROPRIA_LOJA)")
+    void adicionarPecaDaPropriaLoja() {
+        temPeca(peca(10L, LOJA_A, "100.00", 5, true));
+        temLojas(loja(LOJA_A, true));
+        when(lojaService.idDaLoja(ID_USUARIO)).thenReturn(Optional.of(LOJA_A));
+
+        assertThatThrownBy(() -> service.adicionar(ID_USUARIO, new AdicionarItemRequest(10L, 1)))
+                .isInstanceOf(ConflitoException.class)
+                .hasMessage("Esta peça é da sua loja. Não é possível comprar da própria loja.")
+                .extracting("codigo").isEqualTo("PECA_DA_PROPRIA_LOJA");
+        verifyNoInteractions(carrinhoRepository, itemRepository);
+    }
+
     // ----- Alterar, remover e esvaziar -----
 
     @Test
