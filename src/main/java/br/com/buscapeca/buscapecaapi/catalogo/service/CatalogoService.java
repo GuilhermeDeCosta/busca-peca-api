@@ -8,7 +8,6 @@ import br.com.buscapeca.buscapecaapi.catalogo.entity.Veiculo;
 import br.com.buscapeca.buscapecaapi.catalogo.repository.CategoriaRepository;
 import br.com.buscapeca.buscapecaapi.catalogo.repository.TagRepository;
 import br.com.buscapeca.buscapecaapi.catalogo.repository.VeiculoRepository;
-import br.com.buscapeca.buscapecaapi.compartilhado.excecao.DadosInvalidosException;
 import br.com.buscapeca.buscapecaapi.compartilhado.excecao.RecursoNaoEncontradoException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /** Catalogo tecnico: categorias, veiculos e tags (BP1-4, 6, 8, 11). */
@@ -75,20 +75,27 @@ public class CatalogoService {
     }
 
     /**
-     * Id do veiculo marca/modelo/ano/versao, criando a linha se esse ano ou versao ainda
-     * nao existir. Marca e modelo precisam estar no catalogo (o form-peca so oferece esses);
-     * ficam com a grafia do catalogo. Usado na compatibilidade da peca (BP1-45).
+     * Id do veiculo marca/modelo/ano/versao, criando a linha quando ainda nao existe
+     * (compatibilidade da peca, BP1-45). Marca e modelo que ja estao no catalogo ficam com a
+     * grafia dele ("chevrolet onix" vira "Chevrolet Onix"). Marca ou modelo novos entram no
+     * catalogo: no form-peca, quem digita so escolhe modelos da lista, entao um modelo novo
+     * so chega pelo autopreenchimento (base de codigos ou anuncio de outra loja), e o
+     * catalogo cresce com as pecas cadastradas.
      */
     @Transactional
     public Long obterOuCriarVeiculo(String marca, String modelo, short ano, String versao) {
-        Veiculo referencia = veiculoRepository.findFirstByMarcaIgnoreCaseAndModeloIgnoreCase(marca.trim(), modelo.trim())
-                .orElseThrow(() -> new DadosInvalidosException("aplicacoes",
-                        "O veículo " + marca.trim() + " " + modelo.trim() + " não está no catálogo."));
+        String marcaLimpa = marca.trim();
+        String modeloLimpo = modelo.trim();
+        Optional<Veiculo> mesmoModelo = veiculoRepository.findFirstByMarcaIgnoreCaseAndModeloIgnoreCase(marcaLimpa, modeloLimpo);
+        String marcaDoCatalogo = mesmoModelo.map(Veiculo::getMarca)
+                .or(() -> veiculoRepository.findFirstByMarcaIgnoreCase(marcaLimpa).map(Veiculo::getMarca))
+                .orElse(marcaLimpa);
+        String modeloDoCatalogo = mesmoModelo.map(Veiculo::getModelo).orElse(modeloLimpo);
         String versaoLimpa = vazioParaNulo(versao);
-        return veiculoRepository.buscar(referencia.getMarca(), referencia.getModelo(), ano, versaoLimpa)
+        return veiculoRepository.buscar(marcaDoCatalogo, modeloDoCatalogo, ano, versaoLimpa)
                 .map(Veiculo::getId)
                 .orElseGet(() -> veiculoRepository.save(
-                        new Veiculo(referencia.getMarca(), referencia.getModelo(), ano, versaoLimpa)).getId());
+                        new Veiculo(marcaDoCatalogo, modeloDoCatalogo, ano, versaoLimpa)).getId());
     }
 
     public List<VeiculoResponse> veiculosPorIds(Collection<Long> ids) {

@@ -26,6 +26,9 @@ public interface VeiculoRepository extends JpaRepository<Veiculo, Long> {
     /** Um veiculo da marca e modelo, para usar a grafia do catalogo (ex.: "Volkswagen", "Gol"). */
     Optional<Veiculo> findFirstByMarcaIgnoreCaseAndModeloIgnoreCase(String marca, String modelo);
 
+    /** Um veiculo da marca, para um modelo novo usar a grafia da marca que ja esta no catalogo. */
+    Optional<Veiculo> findFirstByMarcaIgnoreCase(String marca);
+
     /** Versao nula so casa com versao nula (o UNIQUE do MySQL aceita varias linhas com NULL). */
     @Query("""
             select v from Veiculo v
