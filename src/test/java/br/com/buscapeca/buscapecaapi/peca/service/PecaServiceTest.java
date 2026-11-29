@@ -6,6 +6,7 @@ import br.com.buscapeca.buscapecaapi.compartilhado.excecao.AcessoNegadoException
 import br.com.buscapeca.buscapecaapi.compartilhado.excecao.DadosInvalidosException;
 import br.com.buscapeca.buscapecaapi.compartilhado.excecao.RecursoNaoEncontradoException;
 import br.com.buscapeca.buscapecaapi.loja.service.LojaService;
+import br.com.buscapeca.buscapecaapi.peca.dto.FotoResponse;
 import br.com.buscapeca.buscapecaapi.peca.dto.HistoricoPrecoResponse;
 import br.com.buscapeca.buscapecaapi.peca.dto.PecaRequest;
 import br.com.buscapeca.buscapecaapi.peca.entity.Peca;
@@ -76,12 +77,15 @@ class PecaServiceTest {
     @Mock
     private AuditoriaService auditoriaService;
 
+    @Mock
+    private FotoPecaService fotoPecaService;
+
     private PecaService service;
 
     @BeforeEach
     void preparar() {
         service = new PecaService(pecaRepository, compatibilidadeRepository, lojaService, catalogoService,
-                mapper, historicoPrecoService, pedidoService, auditoriaService);
+                mapper, historicoPrecoService, pedidoService, auditoriaService, fotoPecaService);
     }
 
     // ----- Cadastro e edicao chamam o historico -----
@@ -184,6 +188,22 @@ class PecaServiceTest {
         assertThatThrownBy(() -> service.historicoPreco(ID_USUARIO, ID_PECA))
                 .isInstanceOf(RecursoNaoEncontradoException.class);
         verifyNoInteractions(historicoPrecoService);
+    }
+
+    // ----- Detalhe com as fotos (BP1-142) -----
+
+    @Test
+    @DisplayName("detalhe da peca leva as fotos na ordem da galeria")
+    void detalheComFotos() {
+        pecaExistente(ID_LOJA, StatusPeca.ATIVO, "749.00");
+        List<FotoResponse> fotos = List.of(
+                new FotoResponse(501L, "/api/uploads/pecas/10/a.jpg", 1, true),
+                new FotoResponse(502L, "/api/uploads/pecas/10/b.jpg", 2, false));
+        when(fotoPecaService.listar(ID_PECA)).thenReturn(fotos);
+
+        service.obter(ID_PECA, Optional.empty());
+
+        verify(mapper).paraResponse(any(Peca.class), eq(List.of()), eq(fotos));
     }
 
     // ----- Apoio -----

@@ -11,6 +11,7 @@ import java.util.List;
 /**
  * Peca no formato que o form-peca.js carrega (obterPecaParaEdicao). Os textos opcionais
  * vem como "" em vez de null, porque a tela chama .trim() neles ao salvar de novo.
+ * As fotos vem na ordem da galeria, com a capa primeiro (BP1-142).
  */
 public record PecaResponse(
         Long idPeca,
@@ -32,6 +33,7 @@ public record PecaResponse(
         StatusPeca status,
         LocalDateTime dataCadastro,
         LocalDateTime atualizadoEm,
-        List<AplicacaoResponse> aplicacoes
+        List<AplicacaoResponse> aplicacoes,
+        List<FotoResponse> fotos
 ) {
 }

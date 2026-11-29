@@ -249,6 +249,6 @@ class AutopreenchimentoServiceTest {
         return new PecaResponse(id, 7L, "Vela de ignição NGK", "", 11, "NGK", "BKR6E", "", "LOJA7-VELA",
                 "Jogo com 4 velas", CondicaoPeca.NOVA, OrigemPeca.IMPORTADA, new BigDecimal("120.00"), 10, true, 1,
                 StatusPeca.ATIVO, LocalDateTime.now(), LocalDateTime.now(),
-                List.of(new AplicacaoResponse("Volkswagen", "Gol", 2010, 2015, "")));
+                List.of(new AplicacaoResponse("Volkswagen", "Gol", 2010, 2015, "")), List.of());
     }
 }

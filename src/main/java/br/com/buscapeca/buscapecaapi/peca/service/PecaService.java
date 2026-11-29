@@ -77,11 +77,12 @@ public class PecaService {
     private final HistoricoPrecoService historicoPrecoService;
     private final PedidoService pedidoService;
     private final AuditoriaService auditoriaService;
+    private final FotoPecaService fotoPecaService;
 
     public PecaService(PecaRepository pecaRepository, CompatibilidadeRepository compatibilidadeRepository,
                        LojaService lojaService, CatalogoService catalogoService, PecaMapper mapper,
                        HistoricoPrecoService historicoPrecoService, PedidoService pedidoService,
-                       AuditoriaService auditoriaService) {
+                       AuditoriaService auditoriaService, FotoPecaService fotoPecaService) {
         this.pecaRepository = pecaRepository;
         this.compatibilidadeRepository = compatibilidadeRepository;
         this.lojaService = lojaService;
@@ -90,6 +91,7 @@ public class PecaService {
         this.historicoPrecoService = historicoPrecoService;
         this.pedidoService = pedidoService;
         this.auditoriaService = auditoriaService;
+        this.fotoPecaService = fotoPecaService;
     }
 
     /** Cria o anuncio na loja de quem esta logado, como rascunho ou ja publicado. */
@@ -100,7 +102,7 @@ public class PecaService {
         preencher(peca, req);
         peca = pecaRepository.saveAndFlush(peca);
         registrarPreco(idUsuario, peca);
-        return mapper.paraResponse(peca, List.of());
+        return mapper.paraResponse(peca, List.of(), List.of());
     }
 
     /** Edita o anuncio inteiro. So a loja dona da peca. */
@@ -110,7 +112,7 @@ public class PecaService {
         preencher(peca, req);
         peca = pecaRepository.saveAndFlush(peca);
         registrarPreco(idUsuario, peca);
-        return mapper.paraResponse(peca, aplicacoes(idPeca));
+        return mapper.paraResponse(peca, aplicacoes(idPeca), fotoPecaService.listar(idPeca));
     }
 
     /**
@@ -127,7 +129,7 @@ public class PecaService {
         if (!dono && peca.getStatus() != StatusPeca.ATIVO) {
             throw naoEncontrada();
         }
-        return mapper.paraResponse(peca, aplicacoes(idPeca));
+        return mapper.paraResponse(peca, aplicacoes(idPeca), fotoPecaService.listar(idPeca));
     }
 
     /**

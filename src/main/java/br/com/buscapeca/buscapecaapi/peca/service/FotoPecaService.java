@@ -92,6 +92,17 @@ public class FotoPecaService {
     }
 
     /**
+     * Galeria da peca, da capa para a ultima, para o GET /pecas/{id} (BP1-142).
+     * Quem chama ja conferiu se a peca pode ser vista.
+     */
+    @Transactional(readOnly = true)
+    public List<FotoResponse> listar(Long idPeca) {
+        return fotoRepository.findByIdPecaOrderByOrdem(idPeca).stream()
+                .map(FotoPecaService::paraResposta)
+                .toList();
+    }
+
+    /**
      * Remove a foto do anuncio. Se era a capa, a de menor ordem que sobrou assume.
      * O arquivo so e apagado depois do commit, para nao sumir se o banco voltar atras.
      */

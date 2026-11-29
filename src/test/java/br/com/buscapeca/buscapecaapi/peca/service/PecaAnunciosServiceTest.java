@@ -79,12 +79,15 @@ class PecaAnunciosServiceTest {
     @Mock
     private AuditoriaService auditoriaService;
 
+    @Mock
+    private FotoPecaService fotoPecaService;
+
     private PecaService service;
 
     @BeforeEach
     void preparar() {
         service = new PecaService(pecaRepository, compatibilidadeRepository, lojaService, catalogoService,
-                mapper, historicoPrecoService, pedidoService, auditoriaService);
+                mapper, historicoPrecoService, pedidoService, auditoriaService, fotoPecaService);
     }
 
     // ----- Listar meus anuncios (BP1-225) -----
