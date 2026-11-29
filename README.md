@@ -2,7 +2,7 @@
 
 API REST do **Busca Peça**, marketplace de autopeças. É uma aplicação única em Java com Spring Boot, organizada como **monolito modular** (ADR-003), e é a única porta de acesso ao banco MySQL (ADR-001, ADR-004). O front-end fica em um repositório separado (ADR-015).
 
-> **Estado atual:** banco com as migrações V1 a V15, tratador de erros, paginação, Swagger, segurança (cadastro, login com JWT em cookie, logout, `me`, CSRF, CORS, recuperação de senha), perfil e endereços, catálogo (categorias, veículos, tags), loja, peças (cadastro, edição, detalhe, compatibilidade, histórico de preço e autopreenchimento pelo código), busca, carrinho, checkout, ciclo do pedido e "Meus pedidos" do comprador. As rotas de usuário, catálogo, peças, carrinho, compras e pedidos estão em [O que já funciona](#o-que-já-funciona). Comunicação, pós-venda e notificações ainda têm só as pastas, com um arquivo `.gitkeep`; apague-o quando a pasta receber o primeiro arquivo.
+> **Estado atual:** banco com as migrações V1 a V16, tratador de erros, paginação, Swagger, segurança (cadastro, login com JWT em cookie, logout, `me`, CSRF, CORS, recuperação de senha), perfil e endereços, catálogo (categorias, veículos, tags), loja, peças (cadastro, edição, detalhe, compatibilidade, histórico de preço, autopreenchimento pelo código e fotos), busca, carrinho, checkout, ciclo do pedido e "Meus pedidos" do comprador. As rotas de usuário, catálogo, peças, carrinho, compras e pedidos estão em [O que já funciona](#o-que-já-funciona). Comunicação, pós-venda e notificações ainda têm só as pastas, com um arquivo `.gitkeep`; apague-o quando a pasta receber o primeiro arquivo.
 
 ## Sumário
 
@@ -345,6 +345,7 @@ O esquema `buscapeca` é criado **somente** pelas migrações Flyway em `src/mai
 | V13 | historico_preco: `preco_anterior` opcional (a linha da publicação não tem preço anterior) e índice por peça e data (BP1-53) |
 | V14 | loja: `horario_retirada` com 120 caracteres e uma coluna só (`entrega_rapida`) para o motoboy próprio |
 | V15 | pedido: `observacao` (recado do comprador no checkout) e status `EM_PREPARACAO` (BP1-234) |
+| V16 | foto_peca: `ordem` a partir de 1 e uma só foto principal por peça (coluna gerada `id_peca_principal` com UNIQUE). O limite de 5 fotos fica na API (BP1-142) |
 
 As tabelas `diagrama_tecnico` e `hotspot` (BP1-12, fase 2) entram na próxima versão livre quando forem priorizadas.
 
@@ -357,7 +358,9 @@ As tabelas `diagrama_tecnico` e `hotspot` (BP1-12, fase 2) entram na próxima ve
 | `dev` (padrão) | Banco do Docker Compose, SQL no log, front em `http://localhost:5500`, cookie sem `Secure` |
 | `prod` | Tudo lido de variáveis de ambiente, SQL desligado, cookie com `Secure` |
 
-Variáveis (lista completa em `.env.exemplo`): `DB_URL`, `DB_USUARIO`, `DB_SENHA`, `JWT_SEGREDO`, `JWT_EXPIRACAO_MINUTOS`, `FRONT_ORIGEM`, `COOKIE_DOMINIO`, `EMAIL_HOST`, `EMAIL_USUARIO`, `EMAIL_SENHA`, `CODIGO_PECA_API_URL`, `CODIGO_PECA_API_CHAVE`, `UPLOAD_DIRETORIO`.
+Variáveis (lista completa em `.env.exemplo`): `DB_URL`, `DB_USUARIO`, `DB_SENHA`, `JWT_SEGREDO`, `JWT_EXPIRACAO_MINUTOS`, `FRONT_ORIGEM`, `COOKIE_DOMINIO`, `EMAIL_HOST`, `EMAIL_USUARIO`, `EMAIL_SENHA`, `CODIGO_PECA_API_URL`, `CODIGO_PECA_API_CHAVE`, `UPLOAD_DIRETORIO`, `UPLOAD_URL_BASE`.
+
+**Imagens enviadas (BP1-142):** ficam em `UPLOAD_DIRETORIO` e são servidas em `UPLOAD_URL_BASE` (no `dev`, `http://localhost:8080/api/uploads`; no `prod`, `/api/uploads`, pelo rewrite da Vercel). No Railway, `UPLOAD_DIRETORIO` precisa apontar para um volume: o padrão `/tmp/uploads` é apagado a cada deploy, e as fotos somem junto.
 
 Quando alguém adicionar uma variável nova, ela deve entrar também no `.env.exemplo` (sem o valor real) e ser avisada no grupo.
 
@@ -413,7 +416,11 @@ Todas as rotas começam com `http://localhost:8080/api`.
 | DELETE | `/pecas/{id}` | Vendedor (dono) | Exclusão lógica (status EXCLUIDO), grava `EXCLUIR_PECA` em `log_auditoria`. 204; 404 se já foi excluído; 409 `PEDIDOS_EM_ANDAMENTO` se a peça está em pedido aguardando aceite, aceito, em preparação, pronto ou em entrega |
 | POST | `/pecas` | Vendedor | Cadastra a peça como rascunho (só o título é obrigatório) ou publicada (exige categoria, OEM e preço). 201 com `Location` |
 | PUT | `/pecas/{id}` | Vendedor (dono) | Edita a peça inteira. Publicar ou mudar o preço grava o histórico de preço |
-| GET | `/pecas/{id}` | Público | Detalhe com as aplicações. Rascunho e pausado só para o dono |
+| GET | `/pecas/{id}` | Público | Detalhe com as aplicações e as `fotos` (`[{ idFoto, url, ordem, principal }]`, a capa primeiro). Rascunho e pausado só para o dono |
+| POST | `/pecas/{id}/fotos` | Vendedor (dono) | Multipart, campo `fotos` (um ou mais arquivos JPG ou PNG de até 5 MB; o tipo é conferido pelo conteúdo). Entram depois das fotos que a peça já tem; a primeira de uma peça sem fotos vira a capa. 201 com `[{ idFoto, url, ordem, principal }]` na ordem do envio. 400 `DADOS_INVALIDOS` no campo `fotos`; 422 `LIMITE_FOTOS` se o anúncio passar de 5 fotos |
+| DELETE | `/pecas/{id}/fotos/{idFoto}` | Vendedor (dono) | Remove a foto; se era a capa, a próxima da galeria assume. O arquivo é apagado depois do commit. 204; 404 se a foto não é do anúncio |
+| PATCH | `/pecas/{id}/fotos/ordem` | Vendedor (dono) | `{ ordem: [idFoto, ...] }` com todas as fotos do anúncio, da capa para a última. Devolve as fotos na nova ordem. 422 `ORDEM_FOTOS_INVALIDA` se faltar, sobrar ou repetir foto |
+| GET | `/uploads/**` | Público | As imagens enviadas, com cache de 30 dias (o nome é um UUID e não muda) |
 | PUT | `/pecas/{id}/compatibilidades` | Vendedor (dono) | Substitui as aplicações (marca, modelo, ano inicial e final, versão). Marca e modelo que já estão no catálogo ficam com a grafia dele; marca ou modelo novos (trazidos pelo autopreenchimento) entram no catálogo |
 | GET | `/pecas/{id}/historico-preco` | Vendedor (dono) | `[{ data, precoAnterior, precoNovo }]`, da mudança mais recente para a publicação (`precoAnterior` nulo). Lista vazia se nunca foi publicada |
 | GET | `/pecas/autopreenchimento?tipo=&codigo=` | Vendedor | Autopreenchimento do cadastro (BP1-9, 63; ADR-002). `tipo`: OEM, EAN ou SKU. Consulta a base de códigos (`integracao/codigopeca`, hoje o arquivo `resources/codigopeca/referencias.json`) com limite de 3 s; se a base não conhece o código ou falha, usa o anúncio ativo mais novo com o mesmo código. Resposta no formato do `consultarReferencia()` do `pecas.js`, com `camposFaltantes` e `fonte` (`BASE_DE_CODIGOS` ou `ANUNCIOS_DA_PLATAFORMA`). 404 não encontrado; 504 `TEMPO_ESGOTADO`; 503 `BASE_INDISPONIVEL`. Códigos de teste: OEM `888` demora mais de 3 s e OEM `999` simula a base fora do ar |
@@ -441,7 +448,7 @@ Todas as rotas começam com `http://localhost:8080/api`.
 
 **Dados de teste:** no perfil `dev`, a pasta `db/dev` carrega veículos e tags de exemplo (`V1000__dados_de_teste.sql`). Ela nunca roda em produção.
 
-**Testes unitários:** não precisam de banco (usam Mockito). Ex.: `.\mvnw.cmd test "-Dtest=HistoricoPrecoServiceTest,PecaServiceTest,PecaAnunciosServiceTest,PecaCompraServiceTest,CarrinhoServiceTest,CompraServiceTest,MinhasComprasServiceTest,PedidoServiceTest"` no PowerShell. Rodar `test` sem `-Dtest` inclui o `contextLoads`, que precisa do MySQL ligado.
+**Testes unitários:** não precisam de banco (usam Mockito). Ex.: `.\mvnw.cmd test "-Dtest=HistoricoPrecoServiceTest,PecaServiceTest,PecaAnunciosServiceTest,PecaCompraServiceTest,CarrinhoServiceTest,CompraServiceTest,MinhasComprasServiceTest,PedidoServiceTest,FotoPecaServiceTest,FotoPecaControllerTest,ArmazenamentoServiceDiscoTest"` no PowerShell. O `FotoPecaControllerTest` confere o contrato HTTP das fotos com o front (MockMvc, sem banco e sem a cadeia de segurança). Rodar `test` sem `-Dtest` inclui o `contextLoads`, que precisa do MySQL ligado.
 
 **Front-end:** abra o front em `http://localhost:5500` (não em `127.0.0.1:5500`), senão o navegador trata como outro site e não envia o cookie de login.
 

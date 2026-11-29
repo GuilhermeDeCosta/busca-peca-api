@@ -2,6 +2,7 @@ package br.com.buscapeca.buscapecaapi.peca.mapper;
 
 import br.com.buscapeca.buscapecaapi.catalogo.dto.VeiculoResponse;
 import br.com.buscapeca.buscapecaapi.peca.dto.AplicacaoResponse;
+import br.com.buscapeca.buscapecaapi.peca.dto.FotoResponse;
 import br.com.buscapeca.buscapecaapi.peca.dto.MeuAnuncioResponse;
 import br.com.buscapeca.buscapecaapi.peca.dto.PecaResponse;
 import br.com.buscapeca.buscapecaapi.peca.dto.StatusAnuncioResponse;
@@ -19,7 +20,7 @@ import java.util.TreeMap;
 @Component
 public class PecaMapper {
 
-    public PecaResponse paraResponse(Peca p, List<AplicacaoResponse> aplicacoes) {
+    public PecaResponse paraResponse(Peca p, List<AplicacaoResponse> aplicacoes, List<FotoResponse> fotos) {
         // Sem alteracao ainda, o "salvo em" da tela usa a data de cadastro
         var atualizadoEm = p.getAtualizadoEm() != null ? p.getAtualizadoEm() : p.getDataCadastro();
         return new PecaResponse(
@@ -42,7 +43,8 @@ public class PecaMapper {
                 p.getStatus(),
                 p.getDataCadastro(),
                 atualizadoEm,
-                aplicacoes);
+                aplicacoes,
+                fotos);
     }
 
     /** Linha da tabela "Meus anuncios" (BP1-225). */

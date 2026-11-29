@@ -178,6 +178,17 @@ class FotoPecaServiceTest {
         verify(armazenamento, never()).remover(any());
     }
 
+    // ----- Galeria no detalhe (etapa 8) -----
+
+    @Test
+    @DisplayName("listar devolve a galeria na ordem, com a capa primeiro")
+    void listar() {
+        when(fotoRepository.findByIdPecaOrderByOrdem(PECA))
+                .thenReturn(List.of(fotoComId(501L, 1, true), fotoComId(502L, 2, false)));
+
+        assertThat(service.listar(PECA)).extracting(FotoResponse::idFoto).containsExactly(501L, 502L);
+    }
+
     // ----- Remocao (etapa 6) -----
 
     @Test
