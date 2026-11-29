@@ -27,3 +27,5 @@ app:
   # Vazio: o cookie fica preso ao endereco do front (rewrite /api da Vercel)
   cookie-dominio: ${COOKIE_DOMINIO:}
   upload-diretorio: ${UPLOAD_DIRETORIO:/tmp/uploads}
+  # Relativa: o front chama /api no proprio endereco e a Vercel repassa ao Railway
+  upload-url-base: ${UPLOAD_URL_BASE:/api/uploads}

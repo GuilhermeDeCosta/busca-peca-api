@@ -12,6 +12,8 @@ public record AppProperties(
         boolean cookieSecure,
         String cookieDominio,
         String uploadDiretorio,
+        /** Endereco publico de upload-diretorio, gravado no comeco das URLs das imagens (BP1-142). */
+        String uploadUrlBase,
         Jwt jwt,
         Admin admin
 ) {
