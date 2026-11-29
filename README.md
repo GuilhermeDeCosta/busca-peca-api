@@ -299,7 +299,7 @@ buscapeca-backend/
 | `mapper` | Conversão entre entidade e DTO | Lógica de negócio |
 | `enums` | Valores fixos (condição, status, tipo) | — |
 
-Regras gerais: toda regra de negócio fica no `service`; a API nunca devolve entidades, só DTOs; cada módulo é dono das suas tabelas e outro módulo usa o **serviço** do dono, nunca o repositório; pagamento, comissão e cupom são fase 2 (ADR-008).
+Regras gerais: toda regra de negócio fica no `service`; a API nunca devolve entidades, só DTOs; cada módulo é dono das suas tabelas e outro módulo usa o **serviço** do dono, nunca o repositório; pagamento online pelo Mercado Pago entrou no MVP (ADR-016, revisa o ADR-008); comissão e cupom continuam na fase 2.
 
 ### Módulos, tabelas e rotas
 
@@ -311,7 +311,7 @@ Regras gerais: toda regra de negócio fica no `service`; a API nunca devolve ent
 | catalogo | categoria, veiculo, compatibilidade, tag, peca_tag, peca_equivalencia, diagrama_tecnico, hotspot | `/api/categorias`, `/api/veiculos` |
 | busca | busca_salva, favorito, aviso_disponibilidade | `/api/busca`, `/api/favoritos` |
 | carrinho | carrinho, item_carrinho | `/api/carrinho` |
-| pedido | compra, pedido, item_pedido, entrega, recibo | `/api/compras`, `/api/pedidos` |
+| pedido | compra, pedido, item_pedido, entrega, pagamento, recibo | `/api/compras`, `/api/pedidos`, `/api/pagamentos/webhook` |
 | comunicacao | conversa, mensagem | `/api/conversas` |
 | posvenda | avaliacao, problema_pedido, anexo_problema, devolucao, disputa | `/api/avaliacoes`, `/api/problemas` |
 | notificacao | notificacao | `/api/notificacoes` |
@@ -358,9 +358,11 @@ As tabelas `diagrama_tecnico` e `hotspot` (BP1-12, fase 2) entram na próxima ve
 | `dev` (padrão) | Banco do Docker Compose, SQL no log, front em `http://localhost:5500`, cookie sem `Secure` |
 | `prod` | Tudo lido de variáveis de ambiente, SQL desligado, cookie com `Secure` |
 
-Variáveis (lista completa em `.env.exemplo`): `DB_URL`, `DB_USUARIO`, `DB_SENHA`, `JWT_SEGREDO`, `JWT_EXPIRACAO_MINUTOS`, `FRONT_ORIGEM`, `COOKIE_DOMINIO`, `EMAIL_HOST`, `EMAIL_USUARIO`, `EMAIL_SENHA`, `CODIGO_PECA_API_URL`, `CODIGO_PECA_API_CHAVE`, `UPLOAD_DIRETORIO`, `UPLOAD_URL_BASE`.
+Variáveis (lista completa em `.env.exemplo`): `DB_URL`, `DB_USUARIO`, `DB_SENHA`, `JWT_SEGREDO`, `JWT_EXPIRACAO_MINUTOS`, `FRONT_ORIGEM`, `COOKIE_DOMINIO`, `EMAIL_HOST`, `EMAIL_USUARIO`, `EMAIL_SENHA`, `CODIGO_PECA_API_URL`, `CODIGO_PECA_API_CHAVE`, `UPLOAD_DIRETORIO`, `UPLOAD_URL_BASE`, `MP_ACCESS_TOKEN`, `MP_SEGREDO_WEBHOOK`, `MP_EMAIL_PAGADOR_TESTE`.
 
 **Imagens enviadas (BP1-142):** ficam em `UPLOAD_DIRETORIO` e são servidas em `UPLOAD_URL_BASE` (no `dev`, `http://localhost:8080/api/uploads`; no `prod`, `/api/uploads`, pelo rewrite da Vercel). No Railway, `UPLOAD_DIRETORIO` precisa apontar para um volume: o padrão `/tmp/uploads` é apagado a cada deploy, e as fotos somem junto.
+
+**Pagamento online (ADR-016):** com `MP_ACCESS_TOKEN` (Access Token de **teste** da aplicação no Mercado Pago), a API cria a cobrança no Mercado Pago (Checkout Pro, API de Orders). Sem ele, usa o gateway **simulado**, que aprova na volta sem cobrar nada: é o que roda no `dev`. `MP_SEGREDO_WEBHOOK` é a assinatura secreta dos Webhooks (confere o `x-signature`); `MP_EMAIL_PAGADOR_TESTE` é o e-mail da conta de teste compradora. No painel do Mercado Pago, o Webhook (evento **Order**) aponta para `https://<api>/api/pagamentos/webhook/mercado-pago`.
 
 Quando alguém adicionar uma variável nova, ela deve entrar também no `.env.exemplo` (sem o valor real) e ser avisada no grupo.
 
@@ -441,6 +443,9 @@ Todas as rotas começam com `http://localhost:8080/api`.
 | PATCH | `/pedidos/{id}/enviar` | Loja do pedido | `{ modalidade: PROPRIA, TRANSPORTADORA ou MOTOBOY, transportadora, codigoRastreio }`. De `ACEITO` ou `EM_PREPARACAO` para `EM_ENTREGA`, só ENTREGA |
 | PATCH | `/pedidos/{id}/concluir` | Comprador ou loja | De `EM_ENTREGA` para `CONCLUIDO` |
 | PATCH | `/pedidos/{id}/cancelar` | Comprador | `{ motivo, mensagem }`. Só em `AGUARDANDO_ACEITE`; devolve o estoque |
+| POST | `/pedidos/{id}/pagamento` | Comprador do pedido | Pagamento online (ADR-016): cria a cobrança no Mercado Pago e devolve `{ status, valor, urlCheckout }`; o front manda o comprador para `urlCheckout`. Só depois do aceite (`ACEITO`, `EM_PREPARACAO`, `PRONTO_RETIRADA` ou `EM_ENTREGA`); antes: 409 `AGUARDANDO_ACEITE`. Já pago: 409 `PEDIDO_JA_PAGO`. Cobrança pendente: devolve a mesma. Mercado Pago fora: 503/504, e o pagamento continua combinado com a loja |
+| GET | `/pedidos/{id}/pagamento` | Comprador ou loja do pedido | `{ provedor, status (PENDENTE, EM_ANALISE, APROVADO, RECUSADO, CANCELADO, ESTORNADO), metodo, valor, urlCheckout, dataPagamento }`. Pendente: confere no Mercado Pago antes de responder. `urlCheckout` só para o comprador. Sem pagamento pela plataforma: 404 |
+| POST | `/pagamentos/webhook/mercado-pago` | Público (Mercado Pago) | Aviso do Mercado Pago (evento Order). Confere o `x-signature` e lê a order no Mercado Pago antes de mudar o pagamento. Assinatura errada: 401 |
 
 **Usuário administrador no perfil `dev`:** `admin@buscapeca.com.br` / `Admin@123`. Em produção, o e-mail e a senha vêm de `ADMIN_EMAIL` e `ADMIN_SENHA`, e nenhuma senha fica no repositório.
 
@@ -448,7 +453,7 @@ Todas as rotas começam com `http://localhost:8080/api`.
 
 **Dados de teste:** no perfil `dev`, a pasta `db/dev` carrega veículos e tags de exemplo (`V1000__dados_de_teste.sql`). Ela nunca roda em produção.
 
-**Testes unitários:** não precisam de banco (usam Mockito). Ex.: `.\mvnw.cmd test "-Dtest=HistoricoPrecoServiceTest,PecaServiceTest,PecaAnunciosServiceTest,PecaCompraServiceTest,CarrinhoServiceTest,CompraServiceTest,MinhasComprasServiceTest,PedidoServiceTest,FotoPecaServiceTest,FotoPecaControllerTest,ArmazenamentoServiceDiscoTest"` no PowerShell. O `FotoPecaControllerTest` confere o contrato HTTP das fotos com o front (MockMvc, sem banco e sem a cadeia de segurança). Rodar `test` sem `-Dtest` inclui o `contextLoads`, que precisa do MySQL ligado.
+**Testes unitários:** não precisam de banco (usam Mockito). Ex.: `.\mvnw.cmd test "-Dtest=HistoricoPrecoServiceTest,PecaServiceTest,PecaAnunciosServiceTest,PecaCompraServiceTest,CarrinhoServiceTest,CompraServiceTest,MinhasComprasServiceTest,PedidoServiceTest,FotoPecaServiceTest,FotoPecaControllerTest,ArmazenamentoServiceDiscoTest,PagamentoServiceTest,GatewayPagamentoMercadoPagoTest,AssinaturaWebhookMercadoPagoTest"` no PowerShell. O `FotoPecaControllerTest` confere o contrato HTTP das fotos com o front (MockMvc, sem banco e sem a cadeia de segurança). Rodar `test` sem `-Dtest` inclui o `contextLoads`, que precisa do MySQL ligado.
 
 **Front-end:** abra o front em `http://localhost:5500` (não em `127.0.0.1:5500`), senão o navegador trata como outro site e não envia o cookie de login.
 
