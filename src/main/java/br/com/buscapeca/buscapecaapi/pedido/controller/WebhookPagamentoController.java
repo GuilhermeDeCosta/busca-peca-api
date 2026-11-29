@@ -43,8 +43,10 @@ public class WebhookPagamentoController {
             @RequestHeader(name = "x-request-id", required = false) String xRequestId,
             @RequestBody(required = false) Map<String, Object> corpo) {
         String id = dataId != null ? dataId : idDoCorpo(corpo);
-        if (!assinatura.valida(xSignature, xRequestId, dataId)) {
-            log.warn("Webhook do Mercado Pago com assinatura inválida (data.id={}).", id);
+        if (!assinatura.valida(xSignature, xRequestId, id)) {
+            log.warn("Webhook do Mercado Pago com assinatura inválida (data.id={}, data.id na URL={}, "
+                            + "x-request-id={}, x-signature={}).",
+                    id, dataId != null, xRequestId != null, xSignature == null ? "ausente" : "presente");
             return ResponseEntity.status(401).build();
         }
         Object tipoDoCorpo = corpo == null ? null : corpo.get("type");

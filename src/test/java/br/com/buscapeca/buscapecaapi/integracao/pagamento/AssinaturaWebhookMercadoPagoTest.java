@@ -43,4 +43,26 @@ class AssinaturaWebhookMercadoPagoTest {
         assertThat(semSegredo.conferirAtivo()).isFalse();
         assertThat(semSegredo.valida(null, null, "ORDTST01ABC")).isTrue();
     }
+
+    @Test
+    @DisplayName("Aceita manifesto com o id no formato original ou sem o id, sempre com o segredo")
+    void variacoesDoManifesto() {
+        String original = "id:ORDTST01ABC;request-id:" + REQUEST_ID + ";ts:" + TS + ";";
+        String semId = "request-id:" + REQUEST_ID + ";ts:" + TS + ";";
+
+        assertThat(assinatura.valida("ts=" + TS + ",v1=" + assinatura.hmac(original), REQUEST_ID, "ORDTST01ABC")).isTrue();
+        assertThat(assinatura.valida("ts=" + TS + ",v1=" + assinatura.hmac(semId), REQUEST_ID, "ORDTST01ABC")).isTrue();
+        assertThat(new AssinaturaWebhookMercadoPago("outro")
+                .valida("ts=" + TS + ",v1=" + assinatura.hmac(original), REQUEST_ID, "ORDTST01ABC")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Segredo colado com aspas ou espacos e limpo")
+    void segredoComAspas() {
+        String v1 = assinatura.hmac(AssinaturaWebhookMercadoPago.manifesto("ORDTST01ABC", REQUEST_ID, TS));
+        String cabecalho = "ts=" + TS + ",v1=" + v1;
+
+        assertThat(new AssinaturaWebhookMercadoPago(" \"" + SEGREDO + "\" ").valida(cabecalho, REQUEST_ID, "ORDTST01ABC")).isTrue();
+        assertThat(new AssinaturaWebhookMercadoPago("'" + SEGREDO + "'").valida(cabecalho, REQUEST_ID, "ORDTST01ABC")).isTrue();
+    }
 }
