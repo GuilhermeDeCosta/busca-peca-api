@@ -19,11 +19,16 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Fotos do anuncio (BP1-47, 142). O arquivo vai para o ArmazenamentoService e o banco
- * guarda a URL em foto_peca. So a loja dona mexe nas fotos.
+ * Fotos do anuncio (BP1-47, 142): envio, remocao e ordem. O arquivo vai para o
+ * ArmazenamentoService e o banco guarda a URL em foto_peca. So a loja dona mexe nas fotos.
  *
  * O limite e de 5 fotos por anuncio. O minimo de 5 fica no front (form-peca.js): a peca
  * e salva antes das fotos, entao a API nao tem como exigir as 5 na publicacao.
@@ -86,6 +91,64 @@ public class FotoPecaService {
         return resposta;
     }
 
+    /**
+     * Remove a foto do anuncio. Se era a capa, a de menor ordem que sobrou assume.
+     * O arquivo so e apagado depois do commit, para nao sumir se o banco voltar atras.
+     */
+    @Transactional
+    public void remover(Long idUsuario, Long idPeca, Long idFoto) {
+        daMinhaLoja(idUsuario, idPeca);
+        FotoPeca foto = fotoRepository.findByIdAndIdPeca(idFoto, idPeca)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Foto não encontrada."));
+
+        fotoRepository.delete(foto);
+        // O Hibernate faz os DELETE depois dos UPDATE no flush; sem este flush, a nova capa
+        // seria gravada com a antiga ainda no banco e o uk_foto_peca_principal (V16) barraria
+        fotoRepository.flush();
+        if (foto.isPrincipal()) {
+            fotoRepository.findByIdPecaOrderByOrdem(idPeca).stream()
+                    .findFirst()
+                    .ifPresent(proxima -> proxima.setPrincipal(true));
+        }
+        apagarArquivoDepoisDoCommit(foto.getUrlImagem());
+    }
+
+    /**
+     * Define a ordem da galeria com a lista de ids, como o salvarAnuncio do pecas.js manda
+     * no fim do salvamento. A primeira vira a capa. A lista precisa ter cada foto do anuncio
+     * uma unica vez; senao 422 ORDEM_FOTOS_INVALIDA.
+     */
+    @Transactional
+    public List<FotoResponse> reordenar(Long idUsuario, Long idPeca, List<Long> ordem) {
+        daMinhaLoja(idUsuario, idPeca);
+        List<FotoPeca> atuais = fotoRepository.findByIdPecaOrderByOrdem(idPeca);
+        Set<Long> idsAtuais = atuais.stream().map(FotoPeca::getId).collect(Collectors.toSet());
+        Set<Long> idsPedidos = new HashSet<>(ordem);
+        if (idsPedidos.size() != ordem.size() || !idsPedidos.equals(idsAtuais)) {
+            throw new NaoProcessavelException("ORDEM_FOTOS_INVALIDA",
+                    "A ordem precisa ter cada foto do anúncio uma única vez.");
+        }
+        if (atuais.isEmpty()) {
+            return List.of();
+        }
+
+        // Duas passadas por causa do uk_foto_peca_ordem: primeiro todas vao para ordem + 100
+        // (e perdem a capa), depois cada uma ganha a posicao final. O update em massa limpa
+        // a sessao do Hibernate, entao as fotos sao lidas de novo antes da segunda passada.
+        fotoRepository.moverParaPosicoesProvisorias(idPeca);
+        Map<Long, FotoPeca> porId = fotoRepository.findByIdPecaOrderByOrdem(idPeca).stream()
+                .collect(Collectors.toMap(FotoPeca::getId, Function.identity()));
+        List<FotoResponse> resposta = new ArrayList<>();
+        for (int i = 0; i < ordem.size(); i++) {
+            FotoPeca foto = porId.get(ordem.get(i));
+            foto.setOrdem(i + 1);
+            foto.setPrincipal(i == 0);
+            resposta.add(paraResposta(foto));
+        }
+        fotoRepository.flush();
+        return resposta;
+    }
+
     // ----- Regras internas -----
 
     /** Peca que ainda existe e e da loja de quem esta logado: 404 ou 403, como no PecaService. */
@@ -110,6 +173,16 @@ public class FotoPecaService {
                 if (status != STATUS_COMMITTED) {
                     urls.forEach(armazenamento::remover);
                 }
+            }
+        });
+    }
+
+    /** Apaga o arquivo so se a remocao no banco for confirmada. */
+    private void apagarArquivoDepoisDoCommit(String url) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                armazenamento.remover(url);
             }
         });
     }
