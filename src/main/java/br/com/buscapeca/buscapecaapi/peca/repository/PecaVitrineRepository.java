@@ -10,7 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Leituras das tabelas promocao e foto_peca (V4), que ainda nao tem entidade.
+ * Leituras das tabelas promocao e foto_peca (V4), direto pelo JDBC para a vitrine.
  * As mesmas regras da busca: o menor preco promocional valendo agora e a foto
  * principal (ou a primeira pela ordem).
  */
