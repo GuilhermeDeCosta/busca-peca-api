@@ -1,0 +1,37 @@
+{
+  "sobre": "Base local de codigos do autopreenchimento (ADR-002). Dados de demonstracao: confira codigo e aplicacao antes de usar como referencia real. Para incluir uma peca, copie um item da lista; campos que a base nao conhece ficam null e o vendedor completa no formulario. categoria e o nome da subcategoria do catalogo (V9); condicao: NOVA, USADA ou RECONDICIONADA; origem: NACIONAL ou IMPORTADA.",
+  "referencias": [
+    {
+      "titulo": "Alternador Bosch 90A • linha GM",
+      "descricao": "Alternador novo Bosch 90A, 12 V, com polia de 6 canais. Peça nacional para reposição na linha GM. Confira código, conectores e aplicação antes de solicitar. Embalagem com 1 unidade.",
+      "categoria": "Alternadores",
+      "marcaPeca": "Bosch",
+      "codigoOem": "0124325163",
+      "codigoEan": null,
+      "codigoSku": null,
+      "caracteristicas": "12 V • 90 A • polia 6 canais • conector padrão GM",
+      "condicao": "NOVA",
+      "origem": "NACIONAL",
+      "pesoKg": 5.2,
+      "dimensoes": "18 × 15 × 14 cm",
+      "aplicacoes": [
+        { "marca": "Chevrolet", "modelo": "Corsa", "anoInicial": 2002, "anoFinal": 2012, "versao": "1.0 / 1.4 • confirmar OEM" }
+      ]
+    },
+    {
+      "titulo": "Pastilha de freio dianteira Cobreq N-1185",
+      "descricao": null,
+      "categoria": null,
+      "marcaPeca": "Cobreq",
+      "codigoOem": "N1185",
+      "codigoEan": "7891234567895",
+      "codigoSku": null,
+      "caracteristicas": "Jogo com 4 pastilhas • com sensor de desgaste",
+      "condicao": "NOVA",
+      "origem": "NACIONAL",
+      "pesoKg": null,
+      "dimensoes": null,
+      "aplicacoes": []
+    }
+  ]
+}
