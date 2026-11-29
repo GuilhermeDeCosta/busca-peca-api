@@ -103,6 +103,10 @@ public class CompraService {
         // A partir daqui as linhas das pecas ficam travadas ate o fim da transacao
         Map<Long, PecaParaCompra> pecas = pecaCompraService.travarParaCompra(carrinho.keySet());
         Map<Long, Map<Long, Integer>> porLoja = agruparPorLoja(carrinho, pecas);
+        if (lojaService.idDaLoja(idUsuario).filter(porLoja::containsKey).isPresent()) {
+            throw new ConflitoException("PECA_DA_PROPRIA_LOJA",
+                    "Seu carrinho tem peça da sua própria loja. Remova esse item para continuar.");
+        }
         Map<Long, LojaResumoResponse> lojas = lojaService.resumos(porLoja.keySet());
         conferirItens(carrinho, pecas, lojas);
 

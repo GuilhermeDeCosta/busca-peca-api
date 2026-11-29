@@ -80,11 +80,16 @@ public class CarrinhoService {
 
     /**
      * Soma a quantidade na linha da peca (ou cria a linha). O carrinho e criado no
-     * primeiro item. 409 ESTOQUE_INSUFICIENTE se a soma passar do estoque da loja.
+     * primeiro item. 409 ESTOQUE_INSUFICIENTE se a soma passar do estoque da loja;
+     * 409 PECA_DA_PROPRIA_LOJA se a peca for da loja do proprio usuario.
      */
     @Transactional
     public ItemAdicionadoResponse adicionar(Long idUsuario, AdicionarItemRequest req) {
         PecaParaCompra peca = pecaParaComprar(req.idPeca());
+        if (lojaService.idDaLoja(idUsuario).filter(idLoja -> idLoja.equals(peca.idLoja())).isPresent()) {
+            throw new ConflitoException("PECA_DA_PROPRIA_LOJA",
+                    "Esta peça é da sua loja. Não é possível comprar da própria loja.");
+        }
         Carrinho carrinho = carrinhoRepository.findByIdUsuario(idUsuario)
                 .orElseGet(() -> carrinhoRepository.save(new Carrinho(idUsuario)));
 
