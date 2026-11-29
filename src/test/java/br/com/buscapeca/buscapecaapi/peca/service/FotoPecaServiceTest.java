@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
@@ -25,6 +26,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -32,13 +34,15 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Envio de fotos: limite, capa, dono da peca e limpeza dos arquivos num rollback. Sem banco.
+ * Fotos do anuncio: envio (limite, capa, dono, limpeza num rollback), remocao e ordem. Sem banco.
  * A sincronizacao de transacao e ligada a mao, como o @Transactional faria.
  */
 @ExtendWith(MockitoExtension.class)
@@ -174,11 +178,115 @@ class FotoPecaServiceTest {
         verify(armazenamento, never()).remover(any());
     }
 
+    // ----- Remocao (etapa 6) -----
+
+    @Test
+    @DisplayName("Remover a capa: apaga no banco antes de promover a proxima, e o arquivo so depois do commit")
+    void removerCapa() {
+        pecaDaMinhaLoja();
+        FotoPeca capa = fotoComId(501L, 1, true);
+        FotoPeca segunda = fotoComId(502L, 2, false);
+        when(fotoRepository.findByIdAndIdPeca(501L, PECA)).thenReturn(Optional.of(capa));
+        when(fotoRepository.findByIdPecaOrderByOrdem(PECA)).thenReturn(List.of(segunda));
+
+        service.remover(USUARIO, PECA, 501L);
+
+        InOrder ordem = inOrder(fotoRepository);
+        ordem.verify(fotoRepository).delete(capa);
+        ordem.verify(fotoRepository).flush();
+        ordem.verify(fotoRepository).findByIdPecaOrderByOrdem(PECA);
+        assertThat(segunda.isPrincipal()).isTrue();
+        verify(armazenamento, never()).remover(any());
+
+        terminarTransacao(TransactionSynchronization.STATUS_COMMITTED);
+        verify(armazenamento).remover(capa.getUrlImagem());
+    }
+
+    @Test
+    @DisplayName("Remover uma foto que nao e a capa nao mexe nas outras")
+    void removerOutra() {
+        pecaDaMinhaLoja();
+        when(fotoRepository.findByIdAndIdPeca(502L, PECA)).thenReturn(Optional.of(fotoComId(502L, 2, false)));
+
+        service.remover(USUARIO, PECA, 502L);
+
+        verify(fotoRepository, never()).findByIdPecaOrderByOrdem(anyLong());
+    }
+
+    @Test
+    @DisplayName("Foto de outro anuncio da 404 e nada e apagado")
+    void removerFotoDeOutraPeca() {
+        pecaDaMinhaLoja();
+        when(fotoRepository.findByIdAndIdPeca(999L, PECA)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.remover(USUARIO, PECA, 999L))
+                .isInstanceOf(RecursoNaoEncontradoException.class);
+        verify(fotoRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Se a remocao voltar atras, o arquivo continua no disco")
+    void removerComRollback() {
+        pecaDaMinhaLoja();
+        when(fotoRepository.findByIdAndIdPeca(502L, PECA)).thenReturn(Optional.of(fotoComId(502L, 2, false)));
+
+        service.remover(USUARIO, PECA, 502L);
+        terminarTransacao(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+        verify(armazenamento, never()).remover(any());
+    }
+
+    // ----- Ordem (etapa 7) -----
+
+    @Test
+    @DisplayName("Reordena em duas passadas: provisorias primeiro, depois 1..n com a primeira como capa")
+    void reordenar() {
+        pecaDaMinhaLoja();
+        FotoPeca a = fotoComId(501L, 1, true);
+        FotoPeca b = fotoComId(502L, 2, false);
+        FotoPeca c = fotoComId(503L, 6, false); // enviada agora, depois da maior ordem
+        when(fotoRepository.findByIdPecaOrderByOrdem(PECA)).thenReturn(List.of(a, b, c));
+
+        List<FotoResponse> r = service.reordenar(USUARIO, PECA, List.of(503L, 501L, 502L));
+
+        InOrder ordem = inOrder(fotoRepository);
+        ordem.verify(fotoRepository).moverParaPosicoesProvisorias(PECA);
+        ordem.verify(fotoRepository).flush();
+        assertThat(r).extracting(FotoResponse::idFoto).containsExactly(503L, 501L, 502L);
+        assertThat(r).extracting(FotoResponse::ordem).containsExactly(1, 2, 3);
+        assertThat(r).extracting(FotoResponse::principal).containsExactly(true, false, false);
+        assertThat(c.isPrincipal()).isTrue();
+        assertThat(a.isPrincipal()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Lista com foto faltando, sobrando, repetida ou de outro anuncio da 422 e nao mexe em nada")
+    void reordenarListaInvalida() {
+        pecaDaMinhaLoja();
+        when(fotoRepository.findByIdPecaOrderByOrdem(PECA))
+                .thenAnswer(inv -> new ArrayList<>(List.of(fotoComId(501L, 1, true), fotoComId(502L, 2, false))));
+
+        for (List<Long> invalida : List.of(List.of(501L), List.of(501L, 502L, 503L),
+                List.of(501L, 501L), List.of(501L, 999L))) {
+            assertThatThrownBy(() -> service.reordenar(USUARIO, PECA, invalida))
+                    .isInstanceOf(NaoProcessavelException.class)
+                    .satisfies(e -> assertThat(((NaoProcessavelException) e).getCodigo())
+                            .isEqualTo("ORDEM_FOTOS_INVALIDA"));
+        }
+        verify(fotoRepository, never()).moverParaPosicoesProvisorias(anyLong());
+    }
+
     // ----- Apoio -----
 
     private void pecaDaMinhaLoja() {
         when(pecaRepository.findByIdAndStatusNot(PECA, StatusPeca.EXCLUIDO)).thenReturn(Optional.of(peca(LOJA)));
         when(lojaService.idDaLojaParaAnunciar(USUARIO)).thenReturn(LOJA);
+    }
+
+    private static FotoPeca fotoComId(Long id, int ordem, boolean principal) {
+        FotoPeca foto = new FotoPeca(PECA, "/api/uploads/pecas/" + PECA + "/" + id + ".jpg", ordem, principal);
+        ReflectionTestUtils.setField(foto, "id", id);
+        return foto;
     }
 
     private static Peca peca(Long idLoja) {
@@ -205,8 +313,13 @@ class FotoPecaServiceTest {
         });
     }
 
+    /** Como o Spring faz no fim da transacao: afterCommit (so no commit) e depois afterCompletion. */
     private static void terminarTransacao(int status) {
-        TransactionSynchronizationManager.getSynchronizations().forEach(s -> s.afterCompletion(status));
+        List<TransactionSynchronization> sincronizacoes = TransactionSynchronizationManager.getSynchronizations();
+        if (status == TransactionSynchronization.STATUS_COMMITTED) {
+            sincronizacoes.forEach(TransactionSynchronization::afterCommit);
+        }
+        sincronizacoes.forEach(s -> s.afterCompletion(status));
     }
 
     private static MockMultipartFile foto(String nome) {
