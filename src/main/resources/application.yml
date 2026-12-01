@@ -56,3 +56,7 @@ app:
       access-token: ${MP_ACCESS_TOKEN:}
       segredo-webhook: ${MP_SEGREDO_WEBHOOK:}
       email-pagador-teste: ${MP_EMAIL_PAGADOR_TESTE:}
+  # Prazo de aceite (ADR-016 revisado): a cada intervalo, cancela os pedidos que aguardam
+  # aceite ha 24 h ou mais e tenta de novo os estornos que falharam.
+  pedido:
+    tarefas-intervalo-ms: ${PEDIDO_TAREFAS_INTERVALO_MS:600000}

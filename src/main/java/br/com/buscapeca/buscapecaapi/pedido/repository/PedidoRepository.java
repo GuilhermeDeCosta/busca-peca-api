@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -29,6 +30,13 @@ public interface PedidoRepository extends JpaRepository<Pedido, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Pedido p WHERE p.id = :id")
     Optional<Pedido> travar(@Param("id") Long id);
+
+    /**
+     * Pedidos num status criados ate um momento: os que aguardam aceite ha mais de 24 horas
+     * (PrazoAceite). So os ids, porque cada um e cancelado na sua propria transacao.
+     */
+    @Query("SELECT p.id FROM Pedido p WHERE p.status = :status AND p.dataPedido <= :ate ORDER BY p.id")
+    List<Long> idsPorStatusCriadosAte(@Param("status") StatusPedido status, @Param("ate") LocalDateTime ate);
 
     /** Pedidos recebidos pela loja (BP1-26). */
     Page<Pedido> findByIdLoja(Long idLoja, Pageable pagina);

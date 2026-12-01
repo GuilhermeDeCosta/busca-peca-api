@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * Gateway de pagamento atras de uma interface (ADR-012, ADR-016). Hoje: Mercado Pago
+ * Gateway de pagamento atras de uma interface (ADR-012, ADR-016 revisado). Hoje: Mercado Pago
  * (Checkout Pro, API de Orders) ou o simulado, quando a API roda sem credenciais.
  * Trocar de provedor e escrever outra implementacao.
  *
@@ -24,6 +24,19 @@ public interface GatewayPagamento {
 
     /** Situacao atual da cobranca, sempre lida do provedor (fonte da verdade). */
     SituacaoCobranca consultar(String idTransacao);
+
+    /**
+     * Cancela uma cobranca que ainda nao foi paga (pedido recusado ou cancelado antes do
+     * pagamento). Se ela ja foi paga ou encerrada, nao faz nada: a consulta seguinte diz o
+     * que aconteceu e, se foi paga, o pagamento e estornado.
+     */
+    void cancelar(String idTransacao);
+
+    /**
+     * Devolve todo o valor de uma cobranca paga (pedido pago que a loja recusou, que o
+     * comprador cancelou ou que passou do prazo de aceite). Repetir nao estorna duas vezes.
+     */
+    void estornar(String idTransacao);
 
     /**
      * @param referencia   identifica o pedido no provedor ("pedido-12"); volta na consulta

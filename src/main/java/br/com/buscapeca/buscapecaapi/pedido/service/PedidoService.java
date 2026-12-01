@@ -55,7 +55,9 @@ import java.util.Set;
 /**
  * Ciclo de vida do pedido depois do checkout (Documentacao do Back-end, secao 5.8; ADR-009):
  * AGUARDANDO_ACEITE -> ACEITO ou RECUSADO -> EM_PREPARACAO -> PRONTO_RETIRADA ou EM_ENTREGA
- * -> CONCLUIDO. O comprador pode cancelar enquanto aguarda o aceite.
+ * -> CONCLUIDO. O comprador pode cancelar enquanto aguarda o aceite. A loja tem 24 horas para
+ * aceitar; depois disso o pedido e cancelado sozinho (PrazoAceite, TarefasDoPedido). Recusa e
+ * cancelamento devolvem o estoque e, se o pedido foi pago, estornam o pagamento (ADR-016).
  *
  * Quem pode o que: a loja do pedido aceita, recusa, prepara, envia e confere a retirada; o
  * comprador cancela; os dois concluem a entrega. Pedido de outra pessoa vira 404, para nao
@@ -79,12 +81,13 @@ public class PedidoService {
     private final UsuarioService usuarioService;
     private final EnderecoService enderecoService;
     private final PedidoMapper mapper;
+    private final PagamentoService pagamentoService;
 
     public PedidoService(PedidoConsultaRepository consultaRepository, PedidoRepository pedidoRepository,
                          ItemPedidoRepository itemRepository, CompraRepository compraRepository,
                          EntregaRepository entregaRepository, PecaCompraService pecaCompraService,
                          LojaService lojaService, UsuarioService usuarioService, EnderecoService enderecoService,
-                         PedidoMapper mapper) {
+                         PedidoMapper mapper, PagamentoService pagamentoService) {
         this.consultaRepository = consultaRepository;
         this.pedidoRepository = pedidoRepository;
         this.itemRepository = itemRepository;
@@ -95,6 +98,7 @@ public class PedidoService {
         this.usuarioService = usuarioService;
         this.enderecoService = enderecoService;
         this.mapper = mapper;
+        this.pagamentoService = pagamentoService;
     }
 
     /**
@@ -149,14 +153,20 @@ public class PedidoService {
 
     // ----- Loja -----
 
-    /** BP1-26: a loja aceita o pedido. */
+    /** BP1-26: a loja aceita o pedido, dentro das 24 horas do prazo. */
     @Transactional
     public PedidoDetalheResponse aceitar(Long idUsuario, Long idPedido) {
         return mudar(idUsuario, idPedido, Quem.LOJA, EnumSet.of(StatusPedido.AGUARDANDO_ACEITE),
-                "Este pedido não está mais aguardando aceite.", (p, c) -> p.setStatus(StatusPedido.ACEITO));
+                "Este pedido não está mais aguardando aceite.", (p, c) -> {
+                    if (PrazoAceite.vencido(p, LocalDateTime.now())) {
+                        throw new ConflitoException("PRAZO_ACEITE_VENCIDO",
+                                "O prazo de 24 horas para aceitar este pedido terminou. Ele será cancelado.");
+                    }
+                    p.setStatus(StatusPedido.ACEITO);
+                });
     }
 
-    /** BP1-26: a loja recusa com motivo e o estoque volta (ADR-009). */
+    /** BP1-26: a loja recusa com motivo; o estoque volta (ADR-009) e o pagamento, se houver, e estornado. */
     @Transactional
     public PedidoDetalheResponse recusar(Long idUsuario, Long idPedido, MotivoRequest req) {
         return mudar(idUsuario, idPedido, Quem.LOJA, EnumSet.of(StatusPedido.AGUARDANDO_ACEITE),
@@ -164,6 +174,7 @@ public class PedidoService {
                     p.setStatus(StatusPedido.RECUSADO);
                     p.setMotivoRecusa(req.motivo().trim());
                     devolverEstoque(p);
+                    pagamentoService.encerrarPedidoSemVenda(p);
                 });
     }
 
@@ -237,7 +248,10 @@ public class PedidoService {
                 });
     }
 
-    /** BP1-30: o comprador cancela enquanto a loja nao aceitou. O estoque volta (ADR-009). */
+    /**
+     * BP1-30: o comprador cancela enquanto a loja nao aceitou. O estoque volta (ADR-009) e o
+     * pagamento, se houver, e estornado.
+     */
     @Transactional
     public PedidoDetalheResponse cancelar(Long idUsuario, Long idPedido, MotivoRequest req) {
         return mudar(idUsuario, idPedido, Quem.COMPRADOR, EnumSet.of(StatusPedido.AGUARDANDO_ACEITE),
@@ -245,7 +259,35 @@ public class PedidoService {
                     p.setStatus(StatusPedido.CANCELADO);
                     p.setMotivoCancelamento(req.motivo().trim());
                     devolverEstoque(p);
+                    pagamentoService.encerrarPedidoSemVenda(p);
                 });
+    }
+
+    // ----- Prazo de aceite (tarefa periodica) -----
+
+    /** Pedidos que aguardam aceite ha 24 horas ou mais. */
+    @Transactional(readOnly = true)
+    public List<Long> pedidosComPrazoDeAceiteVencido(LocalDateTime agora) {
+        return pedidoRepository.idsPorStatusCriadosAte(StatusPedido.AGUARDANDO_ACEITE, agora.minus(PrazoAceite.PRAZO));
+    }
+
+    /**
+     * Cancela o pedido cuja loja nao respondeu no prazo: estoque de volta e pagamento estornado.
+     * Confere de novo com a linha travada (a loja pode ter aceitado agora). Devolve se cancelou.
+     */
+    @Transactional
+    public boolean cancelarPorPrazo(Long idPedido, LocalDateTime agora) {
+        Optional<Pedido> encontrado = pedidoRepository.travar(idPedido);
+        if (encontrado.isEmpty() || !PrazoAceite.vencido(encontrado.get(), agora)) {
+            return false;
+        }
+        Pedido pedido = encontrado.get();
+        pedido.setStatus(StatusPedido.CANCELADO);
+        pedido.setMotivoCancelamento(PrazoAceite.MOTIVO_CANCELAMENTO);
+        devolverEstoque(pedido);
+        pagamentoService.encerrarPedidoSemVenda(pedido);
+        pedidoRepository.saveAndFlush(pedido);
+        return true;
     }
 
     // ----- Mecanica das mudancas -----

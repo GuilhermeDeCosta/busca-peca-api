@@ -35,6 +35,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,12 +44,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Pagamento do pedido pelo gateway (ADR-016). Sem banco e sem Mercado Pago: tudo simulado. */
+/**
+ * Pagamento do pedido pelo gateway (ADR-016 revisado): pagar antes do aceite, prazo de 24 h e
+ * estorno quando o pedido nao acontece. Sem banco e sem Mercado Pago: tudo simulado.
+ */
 @ExtendWith(MockitoExtension.class)
 class PagamentoServiceTest {
 
@@ -126,13 +131,33 @@ class PagamentoServiceTest {
     }
 
     @Test
-    @DisplayName("Antes do aceite da loja: 409 AGUARDANDO_ACEITE e nada vai ao gateway")
+    @DisplayName("Aguardando aceite: ja pode pagar, porque o estoque foi reservado na compra")
     void iniciarAntesDoAceite() {
         temPedido(StatusPedido.AGUARDANDO_ACEITE);
+        when(pagamentoRepository.findByIdPedido(ID_PEDIDO)).thenReturn(Optional.empty());
+        when(itemRepository.findByIdPedidoOrderByIdAsc(ID_PEDIDO))
+                .thenReturn(List.of(new ItemPedido(ID_PEDIDO, 10L, 1, new BigDecimal("80.00"))));
+        when(pecaCompraService.buscarVarias(anyCollection())).thenReturn(Map.of(10L, peca(10L, "Filtro")));
+        when(lojaService.resumos(anyCollection())).thenReturn(Map.of());
+        when(gateway.criar(any())).thenReturn(new CobrancaCriada("ORDTST01ABC", "https://mp.test/checkout"));
+
+        PagamentoResponse resposta = service.iniciar(COMPRADOR, ID_PEDIDO);
+
+        assertThat(resposta.status()).isEqualTo(StatusPagamento.PENDENTE);
+        assertThat(resposta.urlCheckout()).isEqualTo("https://mp.test/checkout");
+    }
+
+    @Test
+    @DisplayName("Passadas 24 h sem aceite: 409 PRAZO_ACEITE_VENCIDO e nada vai ao gateway")
+    void iniciarComPrazoVencido() {
+        Pedido pedido = pedido(StatusPedido.AGUARDANDO_ACEITE);
+        pedido.setDataPedido(LocalDateTime.now().minusHours(25));
+        when(pedidoRepository.travar(ID_PEDIDO)).thenReturn(Optional.of(pedido));
+        when(compraRepository.findById(ID_COMPRA)).thenReturn(Optional.of(compra()));
 
         assertThatThrownBy(() -> service.iniciar(COMPRADOR, ID_PEDIDO))
                 .isInstanceOf(ConflitoException.class)
-                .extracting("codigo").isEqualTo("AGUARDANDO_ACEITE");
+                .extracting("codigo").isEqualTo("PRAZO_ACEITE_VENCIDO");
         verify(gateway, never()).criar(any());
     }
 
@@ -296,6 +321,108 @@ class PagamentoServiceTest {
         service.receberNotificacao("ORDXXX");
 
         verify(gateway, never()).consultar(any());
+    }
+
+    // ----- Pedido sem venda: cancelar ou estornar -----
+
+    @Test
+    @DisplayName("Pedido pago recusado: estorna no gateway e grava ESTORNADO")
+    void encerrarPagoEstorna() {
+        Pagamento aprovado = pagamento(StatusPagamento.APROVADO);
+        when(pagamentoRepository.findByIdPedido(ID_PEDIDO)).thenReturn(Optional.of(aprovado));
+        when(gateway.consultar("ORDTST01ABC")).thenReturn(situacao("pedido-12", StatusPagamento.ESTORNADO, null));
+
+        service.encerrarPedidoSemVenda(pedido(StatusPedido.RECUSADO));
+
+        verify(gateway).estornar("ORDTST01ABC");
+        verify(gateway, never()).cancelar(any());
+        assertThat(aprovado.getStatus()).isEqualTo(StatusPagamento.ESTORNADO);
+        verify(pagamentoRepository).save(aprovado);
+    }
+
+    @Test
+    @DisplayName("Cobranca ainda pendente: cancela no gateway e nao estorna")
+    void encerrarPendenteCancela() {
+        Pagamento pendente = pagamento(StatusPagamento.PENDENTE);
+        when(pagamentoRepository.findByIdPedido(ID_PEDIDO)).thenReturn(Optional.of(pendente));
+        when(gateway.consultar("ORDTST01ABC")).thenReturn(situacao("pedido-12", StatusPagamento.CANCELADO, null));
+
+        service.encerrarPedidoSemVenda(pedido(StatusPedido.CANCELADO));
+
+        verify(gateway).cancelar("ORDTST01ABC");
+        verify(gateway, never()).estornar(any());
+        assertThat(pendente.getStatus()).isEqualTo(StatusPagamento.CANCELADO);
+    }
+
+    @Test
+    @DisplayName("Pendente que foi pago no meio do caminho: a consulta mostra aprovado e estorna")
+    void encerrarPendenteQueFoiPago() {
+        Pagamento pendente = pagamento(StatusPagamento.PENDENTE);
+        when(pagamentoRepository.findByIdPedido(ID_PEDIDO)).thenReturn(Optional.of(pendente));
+        when(gateway.consultar("ORDTST01ABC"))
+                .thenReturn(situacao("pedido-12", StatusPagamento.APROVADO, MetodoPagamentoOnline.PIX))
+                .thenReturn(situacao("pedido-12", StatusPagamento.ESTORNADO, MetodoPagamentoOnline.PIX));
+
+        service.encerrarPedidoSemVenda(pedido(StatusPedido.RECUSADO));
+
+        verify(gateway).cancelar("ORDTST01ABC");
+        verify(gateway).estornar("ORDTST01ABC");
+        assertThat(pendente.getStatus()).isEqualTo(StatusPagamento.ESTORNADO);
+    }
+
+    @Test
+    @DisplayName("Estorno falha: 503 e o pagamento continua aprovado (a recusa e desfeita)")
+    void encerrarComEstornoFalhando() {
+        Pagamento aprovado = pagamento(StatusPagamento.APROVADO);
+        when(pagamentoRepository.findByIdPedido(ID_PEDIDO)).thenReturn(Optional.of(aprovado));
+        doThrow(ServicoExternoException.indisponivel("fora")).when(gateway).estornar("ORDTST01ABC");
+
+        assertThatThrownBy(() -> service.encerrarPedidoSemVenda(pedido(StatusPedido.RECUSADO)))
+                .isInstanceOf(ServicoExternoException.class)
+                .hasMessageContaining("devolver o pagamento");
+        assertThat(aprovado.getStatus()).isEqualTo(StatusPagamento.APROVADO);
+    }
+
+    @Test
+    @DisplayName("Pedido sem pagamento pela plataforma: nada vai ao gateway")
+    void encerrarSemPagamento() {
+        when(pagamentoRepository.findByIdPedido(ID_PEDIDO)).thenReturn(Optional.empty());
+
+        service.encerrarPedidoSemVenda(pedido(StatusPedido.CANCELADO));
+
+        verify(gateway, never()).estornar(any());
+        verify(gateway, never()).cancelar(any());
+    }
+
+    @Test
+    @DisplayName("Aviso do Webhook de pagamento aprovado de pedido ja cancelado: estorna na hora")
+    void notificacaoDePedidoCanceladoEstorna() {
+        Pagamento pendente = pagamento(StatusPagamento.PENDENTE);
+        when(pagamentoRepository.findByIdTransacaoExterna("ORDTST01ABC")).thenReturn(Optional.of(pendente));
+        when(pedidoRepository.findById(ID_PEDIDO)).thenReturn(Optional.of(pedido(StatusPedido.CANCELADO)));
+        when(gateway.consultar("ORDTST01ABC"))
+                .thenReturn(situacao("pedido-12", StatusPagamento.APROVADO, MetodoPagamentoOnline.PIX))
+                .thenReturn(situacao("pedido-12", StatusPagamento.ESTORNADO, MetodoPagamentoOnline.PIX));
+
+        service.receberNotificacao("ORDTST01ABC");
+
+        verify(gateway).estornar("ORDTST01ABC");
+        assertThat(pendente.getStatus()).isEqualTo(StatusPagamento.ESTORNADO);
+    }
+
+    @Test
+    @DisplayName("Tarefa periodica estorna o aprovado que ficou para tras")
+    void estornarPendentes() {
+        Pagamento aprovado = pagamento(StatusPagamento.APROVADO);
+        when(pagamentoRepository.findPorStatusEStatusDoPedido(any(), anyCollection())).thenReturn(List.of(aprovado));
+        when(pedidoRepository.findById(ID_PEDIDO)).thenReturn(Optional.of(pedido(StatusPedido.RECUSADO)));
+        when(gateway.consultar("ORDTST01ABC")).thenThrow(ServicoExternoException.indisponivel("fora"));
+
+        int estornados = service.estornarPendentes();
+
+        assertThat(estornados).isEqualTo(1);
+        verify(gateway).estornar("ORDTST01ABC");
+        assertThat(aprovado.getStatus()).as("o estorno foi aceito; a consulta pode falhar").isEqualTo(StatusPagamento.ESTORNADO);
     }
 
     // ----- Apoio -----

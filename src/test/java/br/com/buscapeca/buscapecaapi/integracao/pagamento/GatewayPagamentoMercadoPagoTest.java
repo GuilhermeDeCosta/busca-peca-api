@@ -127,6 +127,60 @@ class GatewayPagamentoMercadoPagoTest {
                 .isEqualTo(StatusPagamento.CANCELADO);
     }
 
+    @Test
+    @DisplayName("Estorno total: POST /refund sem corpo, com idempotencia fixa por order")
+    void estornaOrder() {
+        servidor.expect(requestTo("https://api.mercadopago.com/v1/orders/ORDTST01ABC/refund"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Idempotency-Key", "estornar-ORDTST01ABC"))
+                .andRespond(withSuccess("""
+                        {"id":"ORDTST01ABC","status":"refunded","status_detail":"refunded"}
+                        """, MediaType.APPLICATION_JSON));
+
+        gateway.estornar("ORDTST01ABC");
+
+        servidor.verify();
+    }
+
+    @Test
+    @DisplayName("Estorno repetido (409 do Mercado Pago) nao e erro")
+    void estornoRepetido() {
+        servidor.expect(requestTo("https://api.mercadopago.com/v1/orders/ORDTST01ABC/refund"))
+                .andRespond(withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"errors\":[{\"code\":\"cannot_refund_order\"}]}"));
+
+        gateway.estornar("ORDTST01ABC");
+
+        servidor.verify();
+    }
+
+    @Test
+    @DisplayName("Estorno com o Mercado Pago fora do ar: 503")
+    void estornoComErro() {
+        servidor.expect(requestTo("https://api.mercadopago.com/v1/orders/ORDTST01ABC/refund"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> gateway.estornar("ORDTST01ABC")).isInstanceOf(ServicoExternoException.class);
+    }
+
+    @Test
+    @DisplayName("Cancela a order ainda nao paga; ja paga (409) nao e erro")
+    void cancelaOrder() {
+        servidor.expect(requestTo("https://api.mercadopago.com/v1/orders/ORDTST01ABC/cancel"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Idempotency-Key", "cancelar-ORDTST01ABC"))
+                .andRespond(withSuccess("""
+                        {"id":"ORDTST01ABC","status":"canceled","status_detail":"canceled"}
+                        """, MediaType.APPLICATION_JSON));
+        servidor.expect(requestTo("https://api.mercadopago.com/v1/orders/ORDTST02XYZ/cancel"))
+                .andRespond(withStatus(HttpStatus.CONFLICT));
+
+        gateway.cancelar("ORDTST01ABC");
+        gateway.cancelar("ORDTST02XYZ");
+
+        servidor.verify();
+    }
+
     private static NovaCobranca cobranca(String urlRetorno) {
         return new NovaCobranca("pedido-12", "Pedido BP-12 • MGA Peças", new BigDecimal("250.50"),
                 List.of(new Item("Alternador", 2, new BigDecimal("100")), new Item("Correia", 1, new BigDecimal("50.5"))),

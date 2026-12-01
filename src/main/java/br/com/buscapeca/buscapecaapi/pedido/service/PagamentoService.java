@@ -42,11 +42,12 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Pagamento online do pedido (ADR-016, revisa o ADR-008; DER: PEDIDO 0..1 PAGAMENTO).
+ * Pagamento online do pedido (ADR-016 revisado, que revisa o ADR-008; DER: PEDIDO 0..1 PAGAMENTO).
  *
- * O comprador paga depois que a loja aceita: recusa e cancelamento acontecem antes, entao a
- * plataforma nao precisa estornar nada. Pagar pela plataforma e opcional; sem pagamento, o
- * pedido segue combinado com a loja, como antes.
+ * O comprador pode pagar assim que o pedido existe: o estoque ja foi reservado na compra
+ * (ADR-009). A loja tem 24 horas para aceitar (PrazoAceite). Se o pedido pago for recusado,
+ * cancelado pelo comprador ou passar do prazo, o valor e estornado pelo gateway. Pagar pela
+ * plataforma continua opcional; sem pagamento, o pedido segue combinado com a loja.
  *
  * O status so muda depois de ler a cobranca no gateway (fonte da verdade): na notificacao do
  * Webhook e quando alguem abre o pagamento ainda pendente (caso o aviso nao tenha chegado).
@@ -56,9 +57,15 @@ public class PagamentoService {
 
     private static final Logger log = LoggerFactory.getLogger(PagamentoService.class);
 
-    /** Depois do aceite e antes de concluir (ADR-009). */
-    static final Set<StatusPedido> PODE_PAGAR = EnumSet.of(StatusPedido.ACEITO, StatusPedido.EM_PREPARACAO,
-            StatusPedido.PRONTO_RETIRADA, StatusPedido.EM_ENTREGA);
+    /** Do pedido criado (estoque reservado) ate antes de concluir. */
+    static final Set<StatusPedido> PODE_PAGAR = EnumSet.of(StatusPedido.AGUARDANDO_ACEITE, StatusPedido.ACEITO,
+            StatusPedido.EM_PREPARACAO, StatusPedido.PRONTO_RETIRADA, StatusPedido.EM_ENTREGA);
+
+    /** Pedido que nao vai acontecer: o que foi pago volta para o comprador. */
+    static final Set<StatusPedido> SEM_VENDA = EnumSet.of(StatusPedido.RECUSADO, StatusPedido.CANCELADO);
+
+    private static final String MSG_ESTORNO_FORA = "Não foi possível devolver o pagamento pelo Mercado Pago "
+            + "agora. Tente de novo em instantes.";
 
     private static final Set<StatusPagamento> AINDA_ABERTO = EnumSet.of(StatusPagamento.PENDENTE,
             StatusPagamento.EM_ANALISE);
@@ -102,11 +109,11 @@ public class PagamentoService {
             throw pedidoNaoEncontrado();
         }
         if (!PODE_PAGAR.contains(pedido.getStatus())) {
-            if (pedido.getStatus() == StatusPedido.AGUARDANDO_ACEITE) {
-                throw new ConflitoException("AGUARDANDO_ACEITE",
-                        "O pagamento fica disponível depois que a loja aceitar o pedido.");
-            }
             throw new ConflitoException("STATUS_INVALIDO", "Este pedido não pode mais ser pago pela plataforma.");
+        }
+        if (PrazoAceite.vencido(pedido, LocalDateTime.now())) {
+            throw new ConflitoException("PRAZO_ACEITE_VENCIDO",
+                    "A loja não confirmou este pedido em 24 horas e ele será cancelado. Não é preciso pagar.");
         }
 
         Optional<Pagamento> existente = pagamentoRepository.findByIdPedido(idPedido);
@@ -178,13 +185,100 @@ public class PagamentoService {
         pedidoRepository.findById(p.getIdPedido()).ifPresent(pedido -> atualizarPeloGateway(p, pedido));
     }
 
+    // ----- Pedido sem venda: cancelar ou estornar -----
+
+    /**
+     * O pedido acabou de ser recusado, cancelado pelo comprador ou cancelado pelo prazo (o
+     * status ja mudou, na mesma transacao). Cobranca pendente: cancela no gateway. Paga:
+     * estorna. Se o estorno falhar, lanca 503 e a transacao toda volta, para a loja ou o
+     * comprador tentarem de novo; o pedido nunca fica recusado com o dinheiro preso.
+     * Pagamento em analise: nada agora; quando aprovar, o aviso do Webhook estorna.
+     */
+    @Transactional
+    public void encerrarPedidoSemVenda(Pedido pedido) {
+        Optional<Pagamento> existente = pagamentoRepository.findByIdPedido(pedido.getId());
+        if (existente.isEmpty()) {
+            return;
+        }
+        Pagamento pagamento = existente.get();
+        if (pagamento.getIdTransacaoExterna() == null || pagamento.getProvedor() != gateway.provedor()) {
+            return;
+        }
+        if (pagamento.getStatus() == StatusPagamento.PENDENTE) {
+            try {
+                gateway.cancelar(pagamento.getIdTransacaoExterna());
+            } catch (ServicoExternoException e) {
+                log.warn("Cobrança do pedido {} não cancelada agora: {}", pedido.getId(), e.getMessage());
+            }
+            atualizarPeloGateway(pagamento, pedido, false);
+        }
+        if (pagamento.getStatus() == StatusPagamento.APROVADO) {
+            estornar(pagamento, pedido);
+        }
+    }
+
+    /**
+     * Tarefa periodica: estorna o que ficou para tras (estorno que falhou no aviso do Webhook,
+     * pagamento aprovado depois do pedido cancelado). Devolve quantos foram estornados.
+     */
+    @Transactional
+    public int estornarPendentes() {
+        int estornados = 0;
+        for (Pagamento pagamento : pagamentoRepository.findPorStatusEStatusDoPedido(StatusPagamento.APROVADO, SEM_VENDA)) {
+            if (pagamento.getProvedor() != gateway.provedor()) {
+                continue;
+            }
+            Optional<Pedido> pedido = pedidoRepository.findById(pagamento.getIdPedido());
+            if (pedido.isEmpty()) {
+                continue;
+            }
+            try {
+                estornar(pagamento, pedido.get());
+                estornados++;
+            } catch (ServicoExternoException e) {
+                log.warn("Estorno do pedido {} fica para a próxima tentativa: {}", pagamento.getIdPedido(), e.getMessage());
+            }
+        }
+        return estornados;
+    }
+
+    /**
+     * Pede o estorno total e grava ESTORNADO. Se a consulta logo depois mostrar outro status
+     * final (ex.: o pagamento nem tinha sido aprovado), grava esse.
+     */
+    private void estornar(Pagamento pagamento, Pedido pedido) {
+        try {
+            gateway.estornar(pagamento.getIdTransacaoExterna());
+        } catch (ServicoExternoException e) {
+            log.warn("Estorno do pedido {} falhou: {}", pedido.getId(), e.getMessage());
+            throw ServicoExternoException.indisponivel(MSG_ESTORNO_FORA);
+        }
+        StatusPagamento novo = StatusPagamento.ESTORNADO;
+        try {
+            SituacaoCobranca situacao = gateway.consultar(pagamento.getIdTransacaoExterna());
+            if (situacao.status() != StatusPagamento.APROVADO && situacao.status() != StatusPagamento.PENDENTE
+                    && situacao.status() != StatusPagamento.EM_ANALISE) {
+                novo = situacao.status();
+            }
+        } catch (ServicoExternoException e) {
+            // o estorno foi aceito; a confirmacao chega depois pelo Webhook
+        }
+        pagamento.setStatus(novo);
+        pagamentoRepository.save(pagamento);
+        log.info("Pagamento do pedido {} estornado ({}).", pedido.getId(), novo);
+    }
+
     // ----- Apoio -----
+
+    private void atualizarPeloGateway(Pagamento pagamento, Pedido pedido) {
+        atualizarPeloGateway(pagamento, pedido, true);
+    }
 
     /**
      * Le a cobranca no gateway e grava o novo status. So vale se a cobranca for deste pedido
      * (referencia "pedido-{id}"). Se o gateway estiver fora, mantem o status atual.
      */
-    private void atualizarPeloGateway(Pagamento pagamento, Pedido pedido) {
+    private void atualizarPeloGateway(Pagamento pagamento, Pedido pedido, boolean estornarSeSemVenda) {
         if (!AINDA_ABERTO.contains(pagamento.getStatus()) || pagamento.getIdTransacaoExterna() == null
                 || pagamento.getProvedor() != gateway.provedor()) {
             return;
@@ -212,6 +306,17 @@ public class PagamentoService {
             pagamento.setDataPagamento(LocalDateTime.now());
         }
         pagamentoRepository.save(pagamento);
+
+        // Pago depois que o pedido foi recusado ou cancelado: devolve na hora. Se o gateway
+        // falhar, a tarefa periodica tenta de novo (estornarPendentes).
+        if (estornarSeSemVenda && pagamento.getStatus() == StatusPagamento.APROVADO
+                && SEM_VENDA.contains(pedido.getStatus())) {
+            try {
+                estornar(pagamento, pedido);
+            } catch (ServicoExternoException e) {
+                log.warn("Pagamento do pedido {} aprovado depois do cancelamento; estorno pendente.", pedido.getId());
+            }
+        }
     }
 
     /** Um item por linha do pedido; o valor e a soma dos itens (frete combinado com a loja). */

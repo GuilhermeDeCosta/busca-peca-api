@@ -19,6 +19,7 @@ import java.util.List;
  * @param historico      linha do tempo: a criacao e a ultima mudanca (o banco ainda nao guarda cada passo)
  * @param entrega        dados do envio, depois de "enviar"
  * @param idConversa     sempre null por enquanto (BP1-28)
+ * @param prazoAceite    ate quando a loja pode aceitar; so enquanto aguarda aceite (24 h da criacao)
  */
 public record PedidoDetalheResponse(
         Long idPedido,
@@ -40,7 +41,8 @@ public record PedidoDetalheResponse(
         String codigoRetirada,
         List<Item> itens,
         List<Passo> historico,
-        Envio entrega
+        Envio entrega,
+        LocalDateTime prazoAceite
 ) {
 
     /** cidade e estado: do endereco de entrega ou, na retirada, do endereco principal. */
