@@ -28,7 +28,9 @@ import java.util.Map;
  * Mercado Pago, Checkout Pro pela API de Orders (ADR-016). O comprador paga na pagina do
  * Mercado Pago (checkout_url); nenhum dado de cartao passa pela API.
  *
- * POST /v1/orders cria a order; GET /v1/orders/{id} le o status. O aviso de pagamento chega
+ * POST /v1/orders cria a order; GET /v1/orders/{id} le o status; POST /v1/orders/{id}/cancel
+ * cancela uma order ainda nao paga e POST /v1/orders/{id}/refund devolve o valor de uma order
+ * paga (corpo vazio = estorno total). O aviso de pagamento chega
  * pelo Webhook (evento "Order"), configurado no painel do Mercado Pago, e a API sempre
  * confirma lendo a order aqui. Tempo limite de 10 s (ADR-012).
  */
@@ -89,6 +91,51 @@ public class GatewayPagamentoMercadoPago implements GatewayPagamento {
                     traduzirMetodo(r.primeiroPagamento()));
         } catch (RestClientException e) {
             throw traduzir("ler a order " + idTransacao, e);
+        }
+    }
+
+    /**
+     * So orders em created ou action_required podem ser canceladas. 409 quer dizer que ela ja
+     * foi paga, cancelada ou expirou: nao e erro, a consulta seguinte mostra o status real.
+     */
+    @Override
+    public void cancelar(String idTransacao) {
+        try {
+            http.post().uri("/v1/orders/{id}/cancel", idTransacao)
+                    .header("X-Idempotency-Key", "cancelar-" + idTransacao)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 409) {
+                log.info("Order {} não pôde ser cancelada (já paga ou encerrada).", idTransacao);
+                return;
+            }
+            throw traduzir("cancelar a order " + idTransacao, e);
+        } catch (RestClientException e) {
+            throw traduzir("cancelar a order " + idTransacao, e);
+        }
+    }
+
+    /**
+     * Estorno total. A chave de idempotencia e fixa por order: repetir o pedido (outra tentativa
+     * da tarefa ou do botao) nao devolve o dinheiro duas vezes. 409 (ja estornada ou estorno em
+     * andamento) nao e erro.
+     */
+    @Override
+    public void estornar(String idTransacao) {
+        try {
+            http.post().uri("/v1/orders/{id}/refund", idTransacao)
+                    .header("X-Idempotency-Key", "estornar-" + idTransacao)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 409) {
+                log.info("Order {} já estornada ou com estorno em andamento.", idTransacao);
+                return;
+            }
+            throw traduzir("estornar a order " + idTransacao, e);
+        } catch (RestClientException e) {
+            throw traduzir("estornar a order " + idTransacao, e);
         }
     }
 

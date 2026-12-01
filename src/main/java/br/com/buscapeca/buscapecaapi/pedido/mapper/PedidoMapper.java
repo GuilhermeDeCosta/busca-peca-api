@@ -1,5 +1,6 @@
 package br.com.buscapeca.buscapecaapi.pedido.mapper;
 
+import br.com.buscapeca.buscapecaapi.pedido.service.PrazoAceite;
 import br.com.buscapeca.buscapecaapi.pedido.dto.PedidoDetalheResponse;
 import br.com.buscapeca.buscapecaapi.pedido.dto.PedidoDetalheResponse.Comprador;
 import br.com.buscapeca.buscapecaapi.pedido.dto.PedidoDetalheResponse.Envio;
@@ -58,12 +59,13 @@ public class PedidoMapper {
                 itens.stream().map(i -> item(i, pecas.get(i.getIdPeca()))).toList(),
                 historico(p),
                 entrega == null ? null
-                        : new Envio(entrega.getModalidade(), entrega.getTransportadora(), entrega.getCodigoRastreio()));
+                        : new Envio(entrega.getModalidade(), entrega.getTransportadora(), entrega.getCodigoRastreio()),
+                PrazoAceite.limite(p));
     }
 
     public PedidoRecebidoResponse recebido(Pedido p, String comprador, String resumoItens) {
         return new PedidoRecebidoResponse(p.getId(), p.codigo(), comprador, resumoItens, p.getDataPedido(),
-                p.getValorItens(), p.getStatus(), p.getModalidadeEntrega(), null);
+                p.getValorItens(), p.getStatus(), p.getModalidadeEntrega(), null, PrazoAceite.limite(p));
     }
 
     /**

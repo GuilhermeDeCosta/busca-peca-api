@@ -364,6 +364,8 @@ Variáveis (lista completa em `.env.exemplo`): `DB_URL`, `DB_USUARIO`, `DB_SENHA
 
 **Pagamento online (ADR-016):** com `MP_ACCESS_TOKEN` (Access Token de **teste** da aplicação no Mercado Pago), a API cria a cobrança no Mercado Pago (Checkout Pro, API de Orders). Sem ele, usa o gateway **simulado**, que aprova na volta sem cobrar nada: é o que roda no `dev`. `MP_SEGREDO_WEBHOOK` é a assinatura secreta dos Webhooks (confere o `x-signature`); `MP_EMAIL_PAGADOR_TESTE` é o e-mail da conta de teste compradora. No painel do Mercado Pago, o Webhook (evento **Order**) aponta para `https://<api>/api/pagamentos/webhook/mercado-pago`.
 
+**Prazo de aceite e estorno (ADR-016 revisado):** o comprador pode pagar assim que o pedido é criado. A loja tem 24 horas para aceitar; a cada 10 minutos (`PEDIDO_TAREFAS_INTERVALO_MS`), a `TarefasDoPedido` cancela os pedidos que passaram do prazo, devolve o estoque e estorna o que foi pago. Recusa da loja e cancelamento do comprador também estornam na hora (`POST /v1/orders/{id}/refund`); estorno que falhar é tentado de novo pela mesma tarefa. Os pedidos mostram o `prazoAceite` enquanto aguardam aceite.
+
 Quando alguém adicionar uma variável nova, ela deve entrar também no `.env.exemplo` (sem o valor real) e ser avisada no grupo.
 
 ---
@@ -436,14 +438,14 @@ Todas as rotas começam com `http://localhost:8080/api`.
 | GET | `/compras/{id}` | Logado (comprador) | Mesmo formato do checkout, com o preço do momento da compra. 404 se a compra é de outra pessoa |
 | GET | `/pedidos?loja=minha&status=&pagina=&tamanho=` | Vendedor | Pedidos recebidos pela loja, do mais recente (BP1-26). Página começa em 1. Cada linha: `idPedido`, `codigo`, `comprador`, `resumoItens` ("2 filtros de ar e mais 1 item"), `data`, `valorItens`, `status`, `modalidadeEntrega`. 400 se o status não existe; 403 sem loja |
 | GET | `/pedidos/{id}` | Comprador ou loja do pedido | Detalhe com `visao` (COMPRADOR ou VENDEDOR), status, valores, observação, motivos, `comprador` (nome, cidade, contato, telefone), `loja`, `enderecoEntrega` (só ENTREGA), itens com o estoque atual, `historico` e `entrega`. `codigoRetirada` só para o comprador e só na retirada. Outra pessoa: 404 |
-| PATCH | `/pedidos/{id}/aceitar` e `/recusar` | Loja do pedido | Só em `AGUARDANDO_ACEITE`. Recusar pede `{ motivo, mensagem }` e devolve o estoque |
+| PATCH | `/pedidos/{id}/aceitar` e `/recusar` | Loja do pedido | Só em `AGUARDANDO_ACEITE` e dentro das **24 horas** do prazo de aceite (depois: 409 `PRAZO_ACEITE_VENCIDO`). Recusar pede `{ motivo, mensagem }`, devolve o estoque e, se o pedido foi pago, estorna o pagamento (Mercado Pago fora: 503 e nada muda) |
 | PATCH | `/pedidos/{id}/em-preparacao` | Loja do pedido | De `ACEITO` |
 | PATCH | `/pedidos/{id}/pronto-retirada` | Loja do pedido | De `ACEITO` ou `EM_PREPARACAO`, só RETIRADA |
 | POST | `/pedidos/{id}/confirmar-retirada` | Loja do pedido | `{ codigo }` (com ou sem hífen). De `PRONTO_RETIRADA` para `CONCLUIDO`. Código errado: 422 `CODIGO_RETIRADA_INVALIDO` |
 | PATCH | `/pedidos/{id}/enviar` | Loja do pedido | `{ modalidade: PROPRIA, TRANSPORTADORA ou MOTOBOY, transportadora, codigoRastreio }`. De `ACEITO` ou `EM_PREPARACAO` para `EM_ENTREGA`, só ENTREGA |
 | PATCH | `/pedidos/{id}/concluir` | Comprador ou loja | De `EM_ENTREGA` para `CONCLUIDO` |
-| PATCH | `/pedidos/{id}/cancelar` | Comprador | `{ motivo, mensagem }`. Só em `AGUARDANDO_ACEITE`; devolve o estoque |
-| POST | `/pedidos/{id}/pagamento` | Comprador do pedido | Pagamento online (ADR-016): cria a cobrança no Mercado Pago e devolve `{ status, valor, urlCheckout }`; o front manda o comprador para `urlCheckout`. Só depois do aceite (`ACEITO`, `EM_PREPARACAO`, `PRONTO_RETIRADA` ou `EM_ENTREGA`); antes: 409 `AGUARDANDO_ACEITE`. Já pago: 409 `PEDIDO_JA_PAGO`. Cobrança pendente: devolve a mesma. Mercado Pago fora: 503/504, e o pagamento continua combinado com a loja |
+| PATCH | `/pedidos/{id}/cancelar` | Comprador | `{ motivo, mensagem }`. Só em `AGUARDANDO_ACEITE`; devolve o estoque e estorna o pagamento, se houver |
+| POST | `/pedidos/{id}/pagamento` | Comprador do pedido | Pagamento online (ADR-016): cria a cobrança no Mercado Pago e devolve `{ status, valor, urlCheckout }`; o front manda o comprador para `urlCheckout`. Desde o pedido criado (`AGUARDANDO_ACEITE`, porque o estoque já foi reservado na compra) até `EM_ENTREGA`; recusado, cancelado ou concluído: 409 `STATUS_INVALIDO`; prazo de aceite vencido: 409 `PRAZO_ACEITE_VENCIDO`. Já pago: 409 `PEDIDO_JA_PAGO`. Cobrança pendente: devolve a mesma. Mercado Pago fora: 503/504, e o pagamento continua combinado com a loja |
 | GET | `/pedidos/{id}/pagamento` | Comprador ou loja do pedido | `{ provedor, status (PENDENTE, EM_ANALISE, APROVADO, RECUSADO, CANCELADO, ESTORNADO), metodo, valor, urlCheckout, dataPagamento }`. Pendente: confere no Mercado Pago antes de responder. `urlCheckout` só para o comprador. Sem pagamento pela plataforma: 404 |
 | POST | `/pagamentos/webhook/mercado-pago` | Público (Mercado Pago) | Aviso do Mercado Pago (evento Order). Confere o `x-signature` e lê a order no Mercado Pago antes de mudar o pagamento. Assinatura errada: 401 |
 
@@ -453,7 +455,7 @@ Todas as rotas começam com `http://localhost:8080/api`.
 
 **Dados de teste:** no perfil `dev`, a pasta `db/dev` carrega veículos e tags de exemplo (`V1000__dados_de_teste.sql`). Ela nunca roda em produção.
 
-**Testes unitários:** não precisam de banco (usam Mockito). Ex.: `.\mvnw.cmd test "-Dtest=HistoricoPrecoServiceTest,PecaServiceTest,PecaAnunciosServiceTest,PecaCompraServiceTest,CarrinhoServiceTest,CompraServiceTest,MinhasComprasServiceTest,PedidoServiceTest,FotoPecaServiceTest,FotoPecaControllerTest,ArmazenamentoServiceDiscoTest,PagamentoServiceTest,GatewayPagamentoMercadoPagoTest,AssinaturaWebhookMercadoPagoTest"` no PowerShell. O `FotoPecaControllerTest` confere o contrato HTTP das fotos com o front (MockMvc, sem banco e sem a cadeia de segurança). Rodar `test` sem `-Dtest` inclui o `contextLoads`, que precisa do MySQL ligado.
+**Testes unitários:** não precisam de banco (usam Mockito). Ex.: `.\mvnw.cmd test "-Dtest=HistoricoPrecoServiceTest,PecaServiceTest,PecaAnunciosServiceTest,PecaCompraServiceTest,CarrinhoServiceTest,CompraServiceTest,MinhasComprasServiceTest,PedidoServiceTest,FotoPecaServiceTest,FotoPecaControllerTest,ArmazenamentoServiceDiscoTest,PagamentoServiceTest,GatewayPagamentoMercadoPagoTest,AssinaturaWebhookMercadoPagoTest,TarefasDoPedidoTest"` no PowerShell. O `FotoPecaControllerTest` confere o contrato HTTP das fotos com o front (MockMvc, sem banco e sem a cadeia de segurança). Rodar `test` sem `-Dtest` inclui o `contextLoads`, que precisa do MySQL ligado.
 
 **Front-end:** abra o front em `http://localhost:5500` (não em `127.0.0.1:5500`), senão o navegador trata como outro site e não envia o cookie de login.
 

@@ -106,12 +106,16 @@ class PedidoServiceTest {
     @Mock
     private EnderecoService enderecoService;
 
+    @Mock
+    private PagamentoService pagamentoService;
+
     private PedidoService service;
 
     @BeforeEach
     void preparar() {
         service = new PedidoService(consultaRepository, pedidoRepository, itemRepository, compraRepository,
-                entregaRepository, pecaCompraService, lojaService, usuarioService, enderecoService, new PedidoMapper());
+                entregaRepository, pecaCompraService, lojaService, usuarioService, enderecoService, new PedidoMapper(),
+                pagamentoService);
     }
 
     // ----- Loja -----
@@ -177,6 +181,7 @@ class PedidoServiceTest {
         assertThat(pedido.getStatus()).isEqualTo(StatusPedido.RECUSADO);
         assertThat(pedido.getMotivoRecusa()).isEqualTo("Peça sem estoque físico");
         verify(pecaCompraService).devolverEstoque(Map.of(10L, 2));
+        verify(pagamentoService).encerrarPedidoSemVenda(pedido);
     }
 
     @Test
@@ -261,6 +266,7 @@ class PedidoServiceTest {
         assertThat(pedido.getStatus()).isEqualTo(StatusPedido.CANCELADO);
         assertThat(pedido.getMotivoCancelamento()).isEqualTo("Comprei em outro lugar");
         verify(pecaCompraService).devolverEstoque(Map.of(10L, 2));
+        verify(pagamentoService).encerrarPedidoSemVenda(pedido);
         assertThat(resposta.visao()).isEqualTo("COMPRADOR");
         assertThat(resposta.codigoRetirada()).isEqualTo("HP-3318");
     }
@@ -357,6 +363,68 @@ class PedidoServiceTest {
      * Pedido travado e tudo que a montagem do detalhe le. Os stubs da montagem sao lenient:
      * os testes que falham antes de montar nao os usam.
      */
+    // ----- Prazo de aceite (ADR-016 revisado) -----
+
+    @Test
+    @DisplayName("Aguardando aceite: a resposta traz o prazo, 24 h depois da criacao; depois, nao")
+    void respostaTrazPrazoDeAceite() {
+        Pedido pedido = pedido(ModalidadeEntrega.RETIRADA, StatusPedido.AGUARDANDO_ACEITE);
+
+        assertThat(new PedidoMapper().recebido(pedido, "Oficina", "1 peça").prazoAceite())
+                .isEqualTo(pedido.getDataPedido().plusHours(24));
+
+        pedido.setStatus(StatusPedido.ACEITO);
+        assertThat(new PedidoMapper().recebido(pedido, "Oficina", "1 peça").prazoAceite()).isNull();
+    }
+
+    @Test
+    @DisplayName("Depois de 24 h a loja nao aceita mais: 409 PRAZO_ACEITE_VENCIDO")
+    void aceitarDepoisDoPrazo() {
+        Pedido pedido = temPedido(ModalidadeEntrega.RETIRADA, StatusPedido.AGUARDANDO_ACEITE);
+        pedido.setDataPedido(LocalDateTime.now().minusHours(25));
+
+        assertThatThrownBy(() -> service.aceitar(VENDEDOR, ID_PEDIDO))
+                .isInstanceOf(ConflitoException.class)
+                .extracting("codigo").isEqualTo("PRAZO_ACEITE_VENCIDO");
+        assertThat(pedido.getStatus()).isEqualTo(StatusPedido.AGUARDANDO_ACEITE);
+    }
+
+    @Test
+    @DisplayName("Prazo vencido: cancela, devolve o estoque e manda estornar o pagamento")
+    void cancelarPorPrazo() {
+        Pedido pedido = pedido(ModalidadeEntrega.RETIRADA, StatusPedido.AGUARDANDO_ACEITE);
+        pedido.setDataPedido(LocalDateTime.now().minusHours(25));
+        when(pedidoRepository.travar(ID_PEDIDO)).thenReturn(Optional.of(pedido));
+        when(itemRepository.findByIdPedidoOrderByIdAsc(ID_PEDIDO))
+                .thenReturn(List.of(new ItemPedido(ID_PEDIDO, 10L, 2, new BigDecimal("100.00"))));
+
+        boolean cancelou = service.cancelarPorPrazo(ID_PEDIDO, LocalDateTime.now());
+
+        assertThat(cancelou).isTrue();
+        assertThat(pedido.getStatus()).isEqualTo(StatusPedido.CANCELADO);
+        assertThat(pedido.getMotivoCancelamento()).isEqualTo(PrazoAceite.MOTIVO_CANCELAMENTO);
+        verify(pecaCompraService).devolverEstoque(Map.of(10L, 2));
+        verify(pagamentoService).encerrarPedidoSemVenda(pedido);
+        verify(pedidoRepository).saveAndFlush(pedido);
+    }
+
+    @Test
+    @DisplayName("Dentro do prazo, ou ja aceito, a tarefa nao cancela nada")
+    void cancelarPorPrazoSemVencer() {
+        Pedido pedido = pedido(ModalidadeEntrega.RETIRADA, StatusPedido.AGUARDANDO_ACEITE);
+        when(pedidoRepository.travar(ID_PEDIDO)).thenReturn(Optional.of(pedido));
+
+        assertThat(service.cancelarPorPrazo(ID_PEDIDO, LocalDateTime.now())).isFalse();
+
+        pedido.setDataPedido(LocalDateTime.now().minusHours(30));
+        pedido.setStatus(StatusPedido.ACEITO);
+        assertThat(service.cancelarPorPrazo(ID_PEDIDO, LocalDateTime.now())).isFalse();
+
+        assertThat(pedido.getStatus()).isEqualTo(StatusPedido.ACEITO);
+        verifyNoInteractions(pagamentoService);
+        verify(pecaCompraService, never()).devolverEstoque(any());
+    }
+
     private Pedido temPedido(ModalidadeEntrega modalidade, StatusPedido status) {
         Pedido pedido = pedido(modalidade, status);
         when(pedidoRepository.travar(ID_PEDIDO)).thenReturn(Optional.of(pedido));
@@ -391,7 +459,7 @@ class PedidoServiceTest {
         p.setStatus(status);
         p.setCodigoRetirada("HP-3318");
         p.setValorItens(new BigDecimal("200.00"));
-        p.setDataPedido(LocalDateTime.of(2026, 11, 26, 20, 30));
+        p.setDataPedido(LocalDateTime.now().minusHours(1)); // dentro das 24 h do prazo de aceite
         return p;
     }
 

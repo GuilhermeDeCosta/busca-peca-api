@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
  * @param comprador   nome de exibicao de quem comprou
  * @param resumoItens ex.: "1 alternador Bosch" ou "2 filtros de ar e mais 1 item"
  * @param idConversa  sempre null por enquanto: a conversa do pedido vem com o BP1-28
+ * @param prazoAceite ate quando a loja pode aceitar; so enquanto aguarda aceite (24 h da criacao)
  */
 public record PedidoRecebidoResponse(
         Long idPedido,
@@ -22,6 +23,7 @@ public record PedidoRecebidoResponse(
         BigDecimal valorItens,
         StatusPedido status,
         ModalidadeEntrega modalidadeEntrega,
-        Long idConversa
+        Long idConversa,
+        LocalDateTime prazoAceite
 ) {
 }
